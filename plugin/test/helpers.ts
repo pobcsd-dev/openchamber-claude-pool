@@ -14,6 +14,7 @@ export async function startMockedProxy(label: string) {
   // Mocked turns ignore interrupt(); don't wait the real grace for them.
   process.env.OPENCODE_CLAUDE_STOP_GRACE_MS ??= "50";
   process.env.OPENCODE_CLAUDE_RATE_LIMIT_STORE = join(tmp, "rate-limit.json");
+  process.env.CLAUDE_POOL_COMPACTION_DIR = join(tmp, "compactions");
   const { setAuthStatusProbe } = await import("../src/detect.ts");
   setAuthStatusProbe(() => ({ loggedIn: true, detail: "auth-status-oauth" }));
   const proxy = await import("../src/proxy.ts");

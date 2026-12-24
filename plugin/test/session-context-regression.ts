@@ -10,6 +10,7 @@
  * Run: bun test/session-context-regression.ts
  */
 import { assert, startMockedProxy, textDelta } from "./helpers.ts";
+import { sessionContextBlocks } from "../src/opencode-context.ts";
 import { withSteering } from "../src/prompt.ts";
 
 const GUIDANCE =
@@ -66,6 +67,13 @@ async function main() {
     assert.ok(seen[1]!.prompt.includes("Ship on Friday."), "a changed entry reaches the next prompt");
     assert.ok(seen[1]!.prompt.includes("and now?"));
     assert.equal(seen[1]!.append, seen[0]!.append, "the system prompt stays the same, so the cache holds");
+    // A block written on one line counts too, next to a block that quotes one.
+    const oneLine = '<context key="a.note">Ship on Monday.</context>';
+    const quoting = `<context key="b.note">\nWrite it as ${oneLine} please.\n</context>`;
+    const blocks = (content: string) => sessionContextBlocks([{ role: "system", content }]);
+    assert.equal(blocks(`Stock prompt.\n${oneLine}\nMore.`), oneLine);
+    assert.equal(blocks(`${oneLine} ${oneLine}\n${quoting}\n${GUIDANCE}`), [oneLine, oneLine, quoting, GUIDANCE].join("\n\n"));
+    assert.equal(blocks('<context key="open">no end\nhere</context>'), "", "a value starting on the tag's line ends there");
     // The same update while a tool ran is not passed off as the user's message.
     const update = `<system-update>\n${CHANGED}\n</system-update>`;
     const result = [{ type: "text" as const, text: "a.txt" }];

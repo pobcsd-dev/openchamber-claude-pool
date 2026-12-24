@@ -164,7 +164,8 @@ export function mcpInstructions(messages: MessageLike[]): string {
   return system.slice(start, end + "</mcp_instructions>".length).trim();
 }
 
-const CONTEXT_BLOCK = /<context key="[^"\n]+">\n[\s\S]*?\n<\/context>/g;
+/** A block with its value on lines of its own, or all of it on one line. */
+const CONTEXT_BLOCK = /<context key="[^"\n]+">(?:\n[\s\S]*?\n|[^\n]*?)<\/context>/g;
 
 /** Index of the first message after OpenCode's leading system prompt. */
 function leadingSystemEnd(messages: MessageLike[]): number {
