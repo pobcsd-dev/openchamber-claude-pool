@@ -245,7 +245,7 @@ export const ClaudeCodePlugin: Plugin.Plugin = {
       // is commonly not the project attached to this plugin instance. Carry
       // the project directory so Claude Code loads the right project files.
       applyClaudeRequestContextHeaders(request.headers, directory, request.sessionID);
-      if (request.kind === "primary" && (await openCodeCompactsFirst(ctx, request.model, directory))) {
+      if (request.kind === "primary" && (await openCodeCompactsFirst(ctx, request.model))) {
         request.headers[DISABLE_AUTO_COMPACT_HEADER] = "1";
       }
       rememberSessionProvider(request.sessionID, providerID);

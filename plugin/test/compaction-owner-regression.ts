@@ -10,9 +10,9 @@
  *
  * Run: bun test/compaction-owner-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Model } from "@opencode/schema/model";
 import { assert, bashTool, callTool, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
@@ -31,7 +31,7 @@ async function main() {
   process.env.XDG_CONFIG_HOME = join(home, "config");
   // No claude CLI: setup must not ask a real one for its models.
   process.env.PATH = join(home, "bin");
-  for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "DISABLE_AUTO_COMPACT", "CLAUDE_CONFIG_DIR"]) {
+  for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG", "DISABLE_AUTO_COMPACT", "CLAUDE_CONFIG_DIR"]) {
     delete process.env[key];
   }
   process.env.CLAUDE_POOL_HOME = join(home, "pool");
@@ -47,6 +47,9 @@ async function main() {
   const FAST = `${BIG}-fast-test`;
   setDiscoveredModels([...getClaudeModels(), { ...big, id: FAST, resolvedId: BIG, fast: true }]);
   const plugin = (await import("../src/index.ts")).default;
+  const { systemConfig } = await import("../src/opencode-compaction.ts");
+  if (process.platform === "linux") assert.equal(systemConfig.directory, "/etc/opencode");
+  systemConfig.directory = join(home, "system");
 
   /** What the SDK's query() was called with, newest last. */
   const calls: Array<{ options: any }> = [];
@@ -87,7 +90,7 @@ async function main() {
     let register!: (editor: any) => void | Promise<void>;
     const dispose = await plugin.setup({
       options,
-      location: { directory },
+      location: { directory, project: { id: "prj_test", directory } },
       model: { list },
       provider: { transform: async (fn: any) => void (register = fn), reload: async () => {} },
       session: { hook: async (_: string, fn: any) => void (hook = fn), switchModel: async () => {} },
@@ -124,6 +127,10 @@ async function main() {
     assert.ok(!("DISABLE_AUTO_COMPACT" in sdk.env), why);
     assert.ok(!("autoCompactEnabled" in sdk), "not an SDK option");
   };
+
+  const auto = (value: boolean) => JSON.stringify({ compaction: { auto: value } });
+  const configFile = join(config, "opencode.json");
+  writeFileSync(configFile, auto(true));
 
   const disposers: Array<() => Promise<void>> = [];
   try {
@@ -173,10 +180,9 @@ async function main() {
     }
     main.catalog.cap = CAP;
 
-    // OpenCode's automatic compaction must be on.
-    const configFile = join(config, "opencode.json");
-    writeFileSync(configFile, '{ "compaction": { "auto": false } }');
-    untouched((await main.send("auto-off")).sdk, "automatic compaction off");
+    // OpenCode's automatic compaction must be known to be on.
+    rmSync(configFile);
+    untouched((await main.send("auto-unset")).sdk, "no local config says so; a remote one could say no");
     writeFileSync(configFile, "{ not json");
     untouched((await main.send("auto-unknown")).sdk, "config can't be read");
     writeFileSync(
@@ -184,9 +190,66 @@ async function main() {
       '{\n  // "auto": false\n  "$schema": "https://example.com/config.json", /* note */\n  "compaction": { "auto": true, "buffer": "10%", },\n}\n',
     );
     off((await main.send("auto-on")).sdk, "comments and trailing commas");
-    const projectFile = join(project, "opencode.jsonc");
-    writeFileSync(projectFile, '{ "compaction": { "auto": false } }');
-    untouched((await main.send("project-off")).sdk, "turned off for this project");
+
+    // Every place OpenCode reads, lowest priority first. Each one, set against
+    // all those below it, decides alone, whichever way it points.
+    const sources: Array<[name: string, set: (text: string) => void]> = [
+      ...[
+        configFile,
+        join(config, "opencode.jsonc"),
+        join(home, "explicit.json"),
+        join(home, "work", "opencode.json"),
+        join(project, "opencode.json"),
+        join(project, "opencode.jsonc"),
+        join(home, "work", ".opencode", "opencode.json"),
+        join(project, ".opencode", "opencode.json"),
+      ].map((file): [string, (text: string) => void] => [
+        file.slice(home.length + 1),
+        (text) => {
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, text);
+        },
+      ]),
+      ["OPENCODE_CONFIG_CONTENT", (text) => void (process.env.OPENCODE_CONFIG_CONTENT = text)],
+      [
+        "system-wide",
+        (text) => {
+          mkdirSync(systemConfig.directory, { recursive: true });
+          writeFileSync(join(systemConfig.directory, "opencode.json"), text);
+        },
+      ],
+    ];
+    process.env.OPENCODE_CONFIG = join(home, "explicit.json");
+    for (const [i, [name, set]] of sources.entries()) {
+      for (const value of [true, false]) {
+        for (const [, below] of sources.slice(0, i)) below(auto(!value));
+        set(auto(value));
+        (value ? off : untouched)((await main.send(`${name}-${value}`)).sdk, `${name}: ${value} beats what is below it`);
+      }
+      // A config that sets other things leaves the value below it alone.
+      if (i > 0) {
+        set('{ "compaction": { "background": true } }');
+        off((await main.send(`${name}-silent`)).sdk, `${name} says nothing`);
+      }
+    }
+
+    // Project configs switched off: OpenCode skips them, and so do we.
+    for (const [, set] of sources) set("{}");
+    writeFileSync(configFile, auto(false));
+    writeFileSync(join(project, "opencode.json"), auto(true));
+    off((await main.send("project-configs")).sdk, "project configs count");
+    process.env.OPENCODE_DISABLE_PROJECT_CONFIG = "true";
+    untouched((await main.send("no-project-configs")).sdk, "project configs disabled");
+    delete process.env.OPENCODE_DISABLE_PROJECT_CONFIG;
+
+    // An overlay counts only behind an OpenCode experiment: unknown.
+    writeFileSync(configFile, auto(true));
+    const overlay = join(config, "project", "prj_test");
+    mkdirSync(overlay, { recursive: true });
+    untouched((await main.send("overlay")).sdk, "project overlay");
+    rmSync(overlay, { recursive: true });
+    const projectFile = join(project, "opencode.json");
+    writeFileSync(projectFile, auto(false));
 
     // A moved session's requests come from its new location's instance.
     const other = await location(moved);

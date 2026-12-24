@@ -55482,7 +55482,7 @@ init_models();
 
 // plugin/src/opencode-compaction.ts
 import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
+import { homedir as homedir6, userInfo } from "node:os";
 import { dirname as dirname6, join as join7, resolve as resolve3 } from "node:path";
 init_models();
 var CONFIG_NAMES = ["opencode.json", "opencode.jsonc"];
@@ -55490,30 +55490,47 @@ function parseJsonc(text) {
   const plain = text.replace(/^\uFEFF/, "").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, string) => string ?? "").replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (_, string) => string ?? "");
   return JSON.parse(plain);
 }
-function configFiles(directory) {
+var systemConfig = {
+  directory: process.platform === "darwin" ? "/Library/Application Support/opencode" : "/etc/opencode"
+};
+var isSet = (flag) => flag === "1" || flag?.toLowerCase() === "true";
+function openCodeAutoCompacts({ directory, project }) {
   const env = process.env;
-  const dirs = [env.OPENCODE_CONFIG_DIR || join7(env.XDG_CONFIG_HOME || join7(homedir6(), ".config"), "opencode")];
-  for (let dir = resolve3(directory);; dir = dirname6(dir)) {
-    dirs.push(dir, join7(dir, ".opencode"));
-    if (dirname6(dir) === dir)
-      break;
+  const inDir = (dir) => CONFIG_NAMES.map((name) => join7(dir, name));
+  const globalDir = env.OPENCODE_CONFIG_DIR || join7(env.XDG_CONFIG_HOME || join7(homedir6(), ".config"), "opencode");
+  if (process.platform === "win32")
+    throw new Error("a registry policy may apply");
+  const managed = "/Library/Managed Preferences";
+  const plist = "ai.opencode.managed.plist";
+  const unclear = [join7(globalDir, "project", project.id)];
+  if (process.platform === "darwin")
+    unclear.push(join7(managed, userInfo().username, plist), join7(managed, plist));
+  for (const path of unclear)
+    if (existsSync4(path))
+      throw new Error(`${path} may apply`);
+  const dirs = [];
+  if (!isSet(env.OPENCODE_CONFIG_PROJECT_DISABLE ?? env.OPENCODE_DISABLE_PROJECT_CONFIG)) {
+    for (let dir = resolve3(directory);dirs[0] !== dir; dir = dirname6(dir))
+      dirs.unshift(dir);
   }
-  return [
-    ...dirs.flatMap((dir) => CONFIG_NAMES.map((name) => join7(dir, name))),
-    ...env.OPENCODE_CONFIG ? [resolve3(env.OPENCODE_CONFIG)] : []
+  const read = (files) => files.filter((file) => existsSync4(file)).map((file) => readFileSync4(file, "utf8"));
+  const lowestFirst = [
+    ...read([
+      ...inDir(globalDir),
+      ...env.OPENCODE_CONFIG ? [resolve3(env.OPENCODE_CONFIG)] : [],
+      ...dirs.flatMap(inDir),
+      ...dirs.flatMap((dir) => inDir(join7(dir, ".opencode")))
+    ]),
+    ...env.OPENCODE_CONFIG_CONTENT ? [env.OPENCODE_CONFIG_CONTENT] : [],
+    ...read(inDir(systemConfig.directory))
   ];
-}
-function openCodeAutoCompacts(directory) {
-  const configs = configFiles(directory).filter((file) => existsSync4(file)).map((file) => readFileSync4(file, "utf8"));
-  if (process.env.OPENCODE_CONFIG_CONTENT)
-    configs.push(process.env.OPENCODE_CONFIG_CONTENT);
-  return configs.every((text) => {
-    const config = parseJsonc(text);
-    return config?.compaction?.auto !== false;
-  });
+  const auto = lowestFirst.map((text) => parseJsonc(text)?.compaction?.auto).filter((value) => typeof value === "boolean").at(-1);
+  if (auto === undefined)
+    throw new Error("no config sets compaction.auto");
+  return auto;
 }
 var isTokenCount = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
-async function openCodeCompactsFirst(ctx, ref, directory) {
+async function openCodeCompactsFirst(ctx, ref) {
   try {
     const window = getClaudeModels().find((model) => model.id === ref.id)?.contextWindow;
     if (!window)
@@ -55521,7 +55538,7 @@ async function openCodeCompactsFirst(ctx, ref, directory) {
     const { data } = await ctx.model.list();
     const limit = data.find((model) => model.providerID === ref.providerID && model.id === ref.id)?.limit;
     const effective = Math.min(...[limit?.input, limit?.context].filter(isTokenCount));
-    return effective < window && openCodeAutoCompacts(directory);
+    return effective < window && openCodeAutoCompacts(ctx.location);
   } catch (err) {
     log.info("[opencode-claude] could not tell whether OpenCode compacts first; Claude Code keeps its own setting", err instanceof Error ? err.message : err);
     return false;
@@ -61248,7 +61265,7 @@ var ClaudeCodePlugin = {
       request.headers[KIND_HEADER] = request.kind;
       request.headers[ACCOUNT_HEADER] = account;
       applyClaudeRequestContextHeaders(request.headers, directory, request.sessionID);
-      if (request.kind === "primary" && await openCodeCompactsFirst(ctx, request.model, directory)) {
+      if (request.kind === "primary" && await openCodeCompactsFirst(ctx, request.model)) {
         request.headers[DISABLE_AUTO_COMPACT_HEADER] = "1";
       }
       rememberSessionProvider(request.sessionID, providerID);
