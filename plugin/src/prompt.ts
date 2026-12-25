@@ -1279,7 +1279,8 @@ export type ConversationHistoryMessage = {
 
 /** Default history budget — generous on purpose ("keep it big"). */
 const DEFAULT_HISTORY_MAX_CHARS = 400_000;
-const TOOL_RESULT_MAX_CHARS = 1_000;
+const TOOL_RESULT_MAX_CHARS = 8_000;
+const TOOL_ARGS_MAX_CHARS = 2_000;
 const ATTACHMENT_NOTE = "[attachment(s) omitted from transferred history]";
 
 export function historyMaxChars(): number {
@@ -1320,7 +1321,11 @@ function serializeHistoryMessage(
     if (text) parts.push(text);
     for (const call of msg.tool_calls ?? []) {
       const name = call?.function?.name;
-      if (name) parts.push(`[called tool: ${name}]`);
+      if (!name) continue;
+      const raw = call.function?.arguments;
+      const args = typeof raw === "string" ? raw.trim() : "";
+      const label = `[called tool: ${name}]`;
+      parts.push(args && args !== "{}" ? `${label} ${truncateMiddle(args, TOOL_ARGS_MAX_CHARS)}` : label);
     }
     if (parts.length === 0) return null;
     return `Assistant:\n${parts.join("\n")}`;
