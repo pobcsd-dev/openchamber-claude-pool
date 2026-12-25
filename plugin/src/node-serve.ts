@@ -71,7 +71,7 @@ function serveWithNode(options: ServeOptions): Promise<ProxyServer> {
       }
       const reader = response.body.getReader();
       nodeRes.on("close", () => {
-        void reader.cancel().catch(() => {});
+        if (!nodeRes.writableFinished) void reader.cancel().catch(() => {});
       });
       for (;;) {
         const { done, value } = await reader.read();

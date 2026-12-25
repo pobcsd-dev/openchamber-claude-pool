@@ -27,7 +27,7 @@ export type ClaudeFailureKind =
   | "unknown";
 
 const AUTH_FAILURE_PATTERN =
-  /invalid_grant|refresh token (not found|invalid|expired)|invalid[_ -]?api[_ -]?key|authentication_error|authentication failed|unauthorized|not logged in|not authenticated|please (run )?\/?login|oauth token (is )?(expired|invalid|revoked)|access token (is )?(expired|invalid|revoked)|credentials (are )?(expired|invalid|revoked)|token (has )?expired|\b401\b/i;
+  /invalid_grant|refresh token (not found|invalid|expired)|invalid[_ -]?api[_ -]?key|authentication_error|authentication failed|unauthorized|not logged in|not authenticated|please (run )?\/?login|oauth token (is )?(expired|invalid|revoked)|access token (is )?(expired|invalid|revoked)|credentials (are )?(expired|invalid|revoked)|token (has )?expired|(?:api error:\s*|http\s+|status(?:\s+code)?[:\s]+)401\b/i;
 
 /**
  * Anthropic's and Claude Code's wordings for a conversation that no longer
@@ -58,10 +58,10 @@ export function classifyClaudeFailure(text: string): ClaudeFailureKind {
   if (!text) return "unknown";
   if (REFUSAL_PATTERN.test(text)) return "refusal";
   if (OVERLOADED_PATTERN.test(text)) return "overloaded";
+  if (CONTEXT_OVERFLOW_PATTERN.test(text)) return "context_overflow";
   if (isClaudeRateLimitText(text)) return "rate_limit";
   if (AUTH_FAILURE_PATTERN.test(text)) return "auth";
   if (BILLING_FAILURE_PATTERN.test(text)) return "billing";
-  if (CONTEXT_OVERFLOW_PATTERN.test(text)) return "context_overflow";
   if (IMAGE_FAILURE_PATTERN.test(text)) return "image";
   return "unknown";
 }

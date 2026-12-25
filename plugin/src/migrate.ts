@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { findClaudeSessionFile, getForeignSessionId } from "./session-store.js";
+import { findClaudeSessionFile, getForeignSessionId, getSessionTurns } from "./session-store.js";
 import { setMigrationHook } from "./pool-proxy.js";
 import { log } from "./log.js";
 
@@ -30,7 +30,15 @@ export function migrateTranscript(sessionId: string, fromDir: string, toDir: str
     }
     const sidecar = join(dirname(src), sessionId);
     if (existsSync(sidecar)) {
-      cpSync(sidecar, join(dirname(dest), sessionId), { recursive: true, force: false, errorOnExist: false });
+      cpSync(sidecar, join(dirname(dest), sessionId), {
+        recursive: true,
+        preserveTimestamps: true,
+        filter(source, target) {
+          if (!existsSync(target)) return true;
+          const stat = statSync(source);
+          return stat.isDirectory() || stat.mtimeMs > statSync(target).mtimeMs;
+        },
+      });
     }
     return true;
   } catch (error) {
@@ -41,9 +49,11 @@ export function migrateTranscript(sessionId: string, fromDir: string, toDir: str
 
 export function installTranscriptMigration(): void {
   setMigrationHook((sessionKey, fromDir, toDir) => {
-    const sid = getForeignSessionId(sessionKey);
-    if (!sid) return;
-    const moved = migrateTranscript(sid, fromDir, toDir);
-    log.info("[claude-pool] moved the Claude session to the new account", { sessionKey, moved });
+    const ids = new Set([getForeignSessionId(sessionKey), ...getSessionTurns(sessionKey).map((t) => t.sessionId)]);
+    for (const sid of ids) {
+      if (!sid) continue;
+      const moved = migrateTranscript(sid, fromDir, toDir);
+      log.info("[claude-pool] moved the Claude session to the new account", { sessionKey, moved });
+    }
   });
 }

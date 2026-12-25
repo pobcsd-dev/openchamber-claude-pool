@@ -156,6 +156,17 @@ try {
   assert.deepEqual(calls, [encodeURIComponent(B_DIR)], "parked turn stays on its own account");
   assert.equal(readState(home).conversations["s-parked"].accountId, "bbbbbb", "no rebinding");
   assert.deepEqual(hooks, [], "no migration for a parked continuation");
+  // A background summary shares the session header, but is not a tool resume.
+  updateState((s) => recordWindow(s, "bbbbbb", "five_hour", {
+    usedPercent: 100, resetsAt: t0 + 3600_000, updatedAt: t0 + 1,
+  }), home);
+  await handlePoolChat(mk("s-parked", "compaction"), {}, fake, home);
+  assert.equal(calls.at(-1), encodeURIComponent(C_DIR));
+  assert.deepEqual(hooks, [["s-parked", B_DIR, C_DIR]]);
+  hooks.length = 0;
+  updateState((s) => recordWindow(s, "bbbbbb", "five_hour", {
+    usedPercent: 99, resetsAt: t0 + 3600_000, updatedAt: t0 + 2,
+  }), home);
   deleteBridge("stub-bridge");
 
   // 9. G2: a title request never rebinds or migrates
@@ -204,6 +215,52 @@ try {
   };
   const near = (res: Response, seconds: number, slack = 5) =>
     Math.abs(Number(res.headers.get("retry-after")) - seconds) <= slack;
+
+  for (const kind of ["compaction", "title"]) {
+    for (const scenario of ["available", "full", "429"]) {
+      const { dir, dirs } = fresh(["a1a1a1", "b2b2b2"]);
+      const key = `${kind}-${scenario}`;
+      const hits: string[] = [];
+      const reset = Date.now() + 3600_000;
+      updateState((s) => {
+        bindConversation(s, key, "a1a1a1", Date.now() - 60_000);
+        if (scenario === "full") {
+          recordWindow(s, "a1a1a1", "five_hour", { usedPercent: 100, resetsAt: reset, updatedAt: Date.now() });
+        }
+      }, dir);
+      const before = readState(dir).conversations[key];
+      hooks.length = 0;
+      setMigrationHook((k, f, t) => hooks.push([k, f, t]));
+      const reply = await handlePoolChat(mk(key, kind), {}, byDir(scenario === "429" ? { [dirs.a1a1a1]: reset } : {}, hits), dir);
+      assert.equal(await reply.text(), "ok");
+      const after = readState(dir);
+      assert.deepEqual(after.conversations[key], before, "utility calls neither rebind nor refresh chat activity");
+      assert.deepEqual(hits, scenario === "full" ? [dirs.b2b2b2] : scenario === "429" ? [dirs.a1a1a1, dirs.b2b2b2] : [dirs.a1a1a1]);
+      if (scenario === "429") assert.equal(after.accounts.a1a1a1.limitedUntil, reset);
+      assert.deepEqual(hooks, kind === "compaction" && scenario !== "available" ? [[key, dirs.a1a1a1, dirs.b2b2b2]] : []);
+    }
+  }
+  installTranscriptMigration();
+  {
+    // A disabled account still owns the chat's current and pre-fork transcripts.
+    const { dir, dirs } = fresh(["a1a1a1", "b2b2b2"]);
+    updateAccounts((f) => { f.accounts[0].enabled = false; }, dir);
+    updateState((s) => bindConversation(s, "forked", "a1a1a1", Date.now()), dir);
+    const { recordTurnStart } = await import("../src/session-store.ts");
+    const project = join(dirs.a1a1a1, "projects", "p");
+    mkdirSync(project, { recursive: true });
+    const ids = ["first", "second", "current"];
+    for (const [i, id] of ids.entries()) {
+      recordTurnStart("forked", { count: i + 1, hash: id });
+      setForeignSessionId("forked", id, { leafUuid: id });
+      writeFileSync(join(project, `${id}.jsonl`), JSON.stringify({ uuid: id }));
+    }
+    const hits: string[] = [];
+    await handlePoolChat(mk("forked"), {}, byDir({}, hits), dir);
+    assert.deepEqual(hits, [dirs.b2b2b2]);
+    assert.equal(readState(dir).conversations.forked.accountId, "b2b2b2");
+    for (const id of ids) assert.ok(existsSync(join(dirs.b2b2b2, "projects", "p", `${id}.jsonl`)), id);
+  }
 
   {
     // (a) A limited and tried, B signed out: earliest is A's reset, not the 600 s fallback

@@ -31,6 +31,17 @@ utimesSync(join(to, "projects", "-src-app", `${SID}.jsonl`), future, future);
 assert.equal(migrateTranscript(SID, from, to), true);
 assert.equal(readFileSync(join(to, "projects", "-src-app", `${SID}.jsonl`), "utf8"), '{"uuid":"newer"}\n');
 
+// On return, merge sidecar files individually, even in existing subdirectories.
+const sidecar = (dir: string, name: string) => join(dir, "projects", "-src-app", SID, "subagents", name);
+writeFileSync(sidecar(to, "x.jsonl"), "updated");
+utimesSync(sidecar(to, "x.jsonl"), future, future);
+writeFileSync(sidecar(to, "y.jsonl"), "old");
+writeFileSync(sidecar(from, "y.jsonl"), "keep");
+utimesSync(sidecar(from, "y.jsonl"), future, future);
+assert.equal(migrateTranscript(SID, to, from), true);
+assert.equal(readFileSync(sidecar(from, "x.jsonl"), "utf8"), "updated");
+assert.equal(readFileSync(sidecar(from, "y.jsonl"), "utf8"), "keep");
+
 assert.equal(migrateTranscript("missing-session", from, to), false);
 
 // same account on both sides: nothing to move

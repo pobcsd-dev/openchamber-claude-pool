@@ -628,6 +628,14 @@ export function extractTextContent(content: unknown): string {
 
 const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
+/** Host context can move, change or disappear between requests. */
+export function userHistoryText(content: unknown): string {
+  return stripSystemUpdates(extractTextContent(content))
+    .replace(SYSTEM_REMINDER_BLOCK, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * One short hash per user message of a conversation, in order: the
  * conversation's shape as far as revert/edit detection needs it.
@@ -636,9 +644,9 @@ const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
  * (steps split per tool call, reasoning dropped), but a user message is
  * sent the same way every time. Two kinds are skipped, because they are
  * not stable across requests: OpenCode's promoted tool media, and
- * <system-reminder> messages. Plan mode splices its reminder in before the
- * user's prompt when sending, but stores it after, so its position moves
- * between requests. Reminder blocks inside other messages are dropped too.
+ * <system-reminder> or <system-update> blocks. Plan mode splices its reminder
+ * in before the user's prompt when sending, but stores it after, so its
+ * position moves between requests. Inline host blocks are dropped too.
  * Attachments count by presence only; their encoding may change.
  */
 export function userHistoryFingerprints(
@@ -667,10 +675,7 @@ function fingerprintedUserMessages(
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
     if (msg?.role !== "user" || isSyntheticToolMediaAt(messages, i)) continue;
-    const text = extractTextContent(msg.content)
-      .replace(SYSTEM_REMINDER_BLOCK, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const text = userHistoryText(msg.content);
     const identity = text || (contentHasAttachments(msg.content) ? "\u0000attachments" : "");
     if (!identity) continue;
     entries.push({ index: i, print: createHash("sha1").update(identity).digest("hex").slice(0, 16) });
@@ -1482,8 +1487,8 @@ export function buildRuntimeInstructions(): string {
  */
 export type TurnInput = {
   stream: AsyncGenerator<SdkUserPrompt, void, unknown>;
-  /** Resolves once the SDK has taken the message for the CLI. */
-  push(content: string | AnthropicContentBlock[]): Promise<void>;
+  /** True when the SDK takes the message; false on close or timeout. */
+  push(content: string | AnthropicContentBlock[]): Promise<boolean>;
   end(): void;
   ended(): boolean;
 };
@@ -1491,13 +1496,18 @@ export type TurnInput = {
 const TURN_INPUT_TAKE_MS = 2000;
 
 export function createTurnInput(first: string | SdkUserPrompt): TurnInput {
-  type Entry = { prompt: SdkUserPrompt; taken: () => void };
+  type Entry = { prompt: SdkUserPrompt; settle: (taken: boolean) => void };
   const queue: Entry[] = [];
   let wake: (() => void) | null = null;
   let done = false;
   const notify = () => {
     wake?.();
     wake = null;
+  };
+  const end = () => {
+    done = true;
+    for (const entry of queue.splice(0)) entry.settle(false);
+    notify();
   };
   const firstPrompt: SdkUserPrompt =
     typeof first === "string"
@@ -1509,45 +1519,46 @@ export function createTurnInput(first: string | SdkUserPrompt): TurnInput {
       while (!done) {
         const entry = queue.shift();
         if (entry) {
-          entry.taken();
+          entry.settle(true);
           yield entry.prompt;
           continue;
         }
         await new Promise<void>((resolve) => (wake = resolve));
       }
     } finally {
-      done = true;
-      for (const entry of queue.splice(0)) entry.taken();
+      end();
     }
   }
   return {
     stream: stream(),
     push(content) {
-      if (done) return Promise.resolve();
+      if (done) return Promise.resolve(false);
       // A CLI that stops reading must not hold the tool results back.
-      return new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, TURN_INPUT_TAKE_MS);
-        timer.unref?.();
-        const taken = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        queue.push({
+      return new Promise<boolean>((resolve) => {
+        const entry: Entry = {
           prompt: {
             type: "user",
             message: { role: "user", content },
             parent_tool_use_id: null,
             priority: "next",
           } as SdkUserPrompt,
-          taken,
-        });
+          settle(taken) {
+            clearTimeout(timer);
+            resolve(taken);
+          },
+        };
+        const timer = setTimeout(() => {
+          // Withdraw the message before it goes into the tool result.
+          const index = queue.indexOf(entry);
+          if (index >= 0) queue.splice(index, 1);
+          resolve(false);
+        }, TURN_INPUT_TAKE_MS);
+        timer.unref?.();
+        queue.push(entry);
         notify();
       });
     },
-    end() {
-      done = true;
-      notify();
-    },
+    end,
     ended: () => done,
   };
 }
