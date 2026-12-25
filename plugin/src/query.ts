@@ -4,6 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { buildClaudeCodeChildEnv } from "./auth-env.js";
+import { isPoolMode } from "./config-dir.js";
 import { isClaudeEffort, type ClaudeEffort } from "./constants.js";
 import {
   assertClaudeWorkingDirectory,
@@ -63,19 +64,37 @@ export async function loadClaudeAgentSdk(): Promise<SdkModule> {
   return sdkModulePromise;
 }
 
+// Unlike query(), forkSession reads the process env in place. Only one fork
+// may override it at a time, including while the SDK is doing file I/O.
+let forkQueue: Promise<void> | undefined;
+
 /**
  * Copy a Claude session's chain up to `upToMessageId` into a new session
  * (fresh uuids, no side branches) and return the new id. A plain resume of
  * the copy sees exactly that history, wherever other branches went.
  */
-export async function forkClaudeSession(
+export function forkClaudeSession(
   sessionId: string,
   upToMessageId: string,
+  configDir?: string,
 ): Promise<string> {
-  const sdk = await loadClaudeAgentSdk();
-  const result = await sdk.forkSession(sessionId, { upToMessageId });
-  if (!result?.sessionId) throw new Error("forkSession returned no session id");
-  return result.sessionId;
+  const fork = (forkQueue ?? Promise.resolve()).then(async () => {
+    const sdk = await loadClaudeAgentSdk();
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      if (configDir) process.env.CLAUDE_CONFIG_DIR = configDir;
+      else if (isPoolMode()) delete process.env.CLAUDE_CONFIG_DIR;
+      const result = await sdk.forkSession(sessionId, { upToMessageId });
+      if (!result?.sessionId) throw new Error("forkSession returned no session id");
+      return result.sessionId;
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+    }
+  });
+  // A failed fork rejects its caller but must not block the next account.
+  forkQueue = fork.then(() => {}, () => {});
+  return fork;
 }
 
 export function resetClaudeAgentSdkCache(): void {

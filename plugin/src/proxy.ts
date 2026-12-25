@@ -1550,7 +1550,7 @@ async function startNewTurn(input: {
   }
   if (resume && forkAt) {
     try {
-      const forked = await sessionForker(forkAt.sessionId, forkAt.leafUuid);
+      const forked = await sessionForker(forkAt.sessionId, forkAt.leafUuid, configDir);
       log.info("[opencode-claude] resuming a fork of the Claude session", {
         conversationKey,
         from: forkAt.sessionId,

@@ -735,22 +735,37 @@ async function main() {
     // system prompt never leaks into the transfer
     assert.doesNotMatch(transcript, /huge internal system prompt/);
 
-    // tool calls/results are condensed but present
+    // Preserve the command and the full result for ordinary tool calls.
+    const result = "x".repeat(5_000);
     const withTools = buildConversationTranscript([
       { role: "user", content: "run tests" },
       {
         role: "assistant",
         content: "running",
         tool_calls: [
-          { id: "c1", function: { name: "bash", arguments: "{}" } },
+          { id: "c1", function: { name: "bash", arguments: '  {"command":"bun test"}  ' } },
+          { id: "c2", function: { name: "status", arguments: " {} " } },
+          { id: "c3", function: { name: "list", arguments: "" } },
         ],
       },
-      { role: "tool", tool_call_id: "c1", content: "x".repeat(5000) },
+      { role: "tool", tool_call_id: "c1", content: result },
     ]);
-    assert.match(withTools, /\[called tool: bash\]/);
-    // the result is labelled with the tool it answers, not the call id
-    assert.match(withTools, /Tool result \(bash\):/);
-    assert.match(withTools, /chars omitted/);
+    assert.ok(withTools.includes('[called tool: bash] {"command":"bun test"}\n'));
+    assert.ok(withTools.includes("[called tool: status]\n[called tool: list]\n"));
+    assert.ok(withTools.endsWith(`Tool result (bash):\n${result}`));
+    assert.doesNotMatch(withTools, /chars omitted/);
+
+    // Oversized arguments and results retain both ends, each with its own limit.
+    const args = JSON.stringify({ query: "q".repeat(3_000) });
+    const oversized = buildConversationTranscript([
+      {
+        role: "assistant",
+        tool_calls: [{ id: "c1", function: { name: "search", arguments: args } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "a".repeat(10_000) + "b".repeat(10_000) },
+    ]);
+    assert.ok(oversized.includes(`[called tool: search] ${args.slice(0, 1_000)}\n… [1012 chars omitted] …\n${args.slice(-1_000)}`));
+    assert.match(oversized, /Tool result \(search\):\na{4000}\n… \[12000 chars omitted\] …\nb{4000}$/);
 
     // budget keeps the NEWEST messages, drops oldest first
     const tight = buildConversationTranscript(

@@ -54882,12 +54882,29 @@ async function loadClaudeAgentSdk() {
   }
   return sdkModulePromise;
 }
-async function forkClaudeSession(sessionId, upToMessageId) {
-  const sdk = await loadClaudeAgentSdk();
-  const result = await sdk.forkSession(sessionId, { upToMessageId });
-  if (!result?.sessionId)
-    throw new Error("forkSession returned no session id");
-  return result.sessionId;
+var forkQueue;
+function forkClaudeSession(sessionId, upToMessageId, configDir) {
+  const fork = (forkQueue ?? Promise.resolve()).then(async () => {
+    const sdk = await loadClaudeAgentSdk();
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      if (configDir)
+        process.env.CLAUDE_CONFIG_DIR = configDir;
+      else if (isPoolMode())
+        delete process.env.CLAUDE_CONFIG_DIR;
+      const result = await sdk.forkSession(sessionId, { upToMessageId });
+      if (!result?.sessionId)
+        throw new Error("forkSession returned no session id");
+      return result.sessionId;
+    } finally {
+      if (previous === undefined)
+        delete process.env.CLAUDE_CONFIG_DIR;
+      else
+        process.env.CLAUDE_CONFIG_DIR = previous;
+    }
+  });
+  forkQueue = fork.then(() => {}, () => {});
+  return fork;
 }
 async function probeClaudeAgentSdk() {
   try {
@@ -56685,7 +56702,8 @@ async function* promptAsStream(prompt) {
   yield prompt;
 }
 var DEFAULT_HISTORY_MAX_CHARS = 400000;
-var TOOL_RESULT_MAX_CHARS = 1000;
+var TOOL_RESULT_MAX_CHARS = 8000;
+var TOOL_ARGS_MAX_CHARS = 2000;
 var ATTACHMENT_NOTE = "[attachment(s) omitted from transferred history]";
 function historyMaxChars() {
   const raw = process.env.OPENCODE_CLAUDE_HISTORY_MAX_CHARS;
@@ -56723,8 +56741,12 @@ ${ATTACHMENT_NOTE}` : ""}`.trim();
       parts.push(text);
     for (const call of msg.tool_calls ?? []) {
       const name = call?.function?.name;
-      if (name)
-        parts.push(`[called tool: ${name}]`);
+      if (!name)
+        continue;
+      const raw = call.function?.arguments;
+      const args = typeof raw === "string" ? raw.trim() : "";
+      const label = `[called tool: ${name}]`;
+      parts.push(args && args !== "{}" ? `${label} ${truncateMiddle(args, TOOL_ARGS_MAX_CHARS)}` : label);
     }
     if (parts.length === 0)
       return null;
@@ -59774,7 +59796,7 @@ async function startNewTurn(input) {
   }
   if (resume && forkAt) {
     try {
-      const forked = await sessionForker(forkAt.sessionId, forkAt.leafUuid);
+      const forked = await sessionForker(forkAt.sessionId, forkAt.leafUuid, configDir);
       log.info("[opencode-claude] resuming a fork of the Claude session", {
         conversationKey,
         from: forkAt.sessionId,
