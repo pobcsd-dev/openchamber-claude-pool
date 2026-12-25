@@ -16,6 +16,7 @@ import { readAccounts } from "../../shared/accounts.ts";
 import {
   ACCOUNT_HEADER,
   DIRECTORY_HEADER,
+  DISABLE_AUTO_COMPACT_HEADER,
   EFFORT_HEADER,
   KIND_HEADER,
   OPENAI_COMPATIBLE_PACKAGE,
@@ -36,6 +37,7 @@ import {
   type ClaudeModel,
   type SdkModelRow,
 } from "./models.js";
+import { openCodeCompactsFirst } from "./opencode-compaction.js";
 import { listClaudeSupportedModels } from "./query.js";
 import { closeSessionBridges } from "./bridge-pool.js";
 import {
@@ -200,6 +202,9 @@ export const ClaudeCodePlugin: Plugin.Plugin = {
       process.env.OPENCODE_CLAUDE_DEBUG ??= "1";
     }
     setPoolMode(true);
+    // OpenCode runs one plugin instance per location, and a moved session's
+    // requests go through the instance of its new location, so this
+    // directory is never a stale one.
     const directory = ctx.location.directory;
     // Bind first (ephemeral port by default) so the provider points at the
     // live listener for this process.
@@ -240,6 +245,9 @@ export const ClaudeCodePlugin: Plugin.Plugin = {
       // is commonly not the project attached to this plugin instance. Carry
       // the project directory so Claude Code loads the right project files.
       applyClaudeRequestContextHeaders(request.headers, directory, request.sessionID);
+      if (request.kind === "primary" && (await openCodeCompactsFirst(ctx, request.model))) {
+        request.headers[DISABLE_AUTO_COMPACT_HEADER] = "1";
+      }
       rememberSessionProvider(request.sessionID, providerID);
     });
 

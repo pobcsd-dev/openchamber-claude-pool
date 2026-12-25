@@ -48,6 +48,7 @@ import { getClaudeModels, isFastModelId, modelNameFromId, resolveClaudeModelId }
 import {
   CONFIG_DIR_HEADER,
   DIRECTORY_HEADER,
+  DISABLE_AUTO_COMPACT_HEADER,
   KIND_HEADER,
   SESSION_HEADER,
   type ClaudeEffort,
@@ -73,6 +74,7 @@ import {
   sessionFileHasEntry,
   setForeignSessionId,
 } from "./session-store.js";
+import { recordCompactionSignal } from "./compaction-signal.js";
 import { log } from "./log.js";
 import { serve, type ProxyServer } from "./node-serve.js";
 import { installPoolStateBridge } from "./pool-state-bridge.js";
@@ -1820,7 +1822,9 @@ async function startNewTurn(input: {
     fastMode,
     env,
     mcpServers: isMetaRequest ? undefined : mcpServers,
-    autoCompactEnabled: !isMetaRequest,
+    // Off where OpenCode compacts first, and for one-shot utility turns.
+    autoCompactEnabled:
+      isMetaRequest || req.headers.get(DISABLE_AUTO_COMPACT_HEADER) === "1" ? false : undefined,
     maxTurns: isMetaRequest ? 1 : undefined,
     // Titles and summaries are never resumed; saving them would fill the
     // user's Claude Code history with "create a title" sessions.
@@ -1873,6 +1877,9 @@ async function startNewTurn(input: {
   // resumes after the interruption instead of at the unanswered tool_use.
   if (!isMetaRequest) {
     handle.onEvent((event) => {
+      if (sessionHeader) {
+        recordCompactionSignal(event, { conversationKey, sessionID: sessionHeader });
+      }
       const sessionId = extractSessionId(event);
       if (!sessionId) return;
       setForeignSessionId(conversationKey, sessionId, {
@@ -2888,10 +2895,26 @@ function streamOpenAIResponse(
       const mapState: MapState = { messageId: null, configDir: bridge.configDir };
       let resultUsage: OpenAIUsage | null = null;
       let lastErrorNorm: string | null = null;
+      let overflowed = false;
       const sendError = (text: string) => {
         const norm = normalizeClaudeErrorText(text);
-        if (!norm || norm === lastErrorNorm) return;
+        if (!norm || norm === lastErrorNorm || overflowed) return;
         lastErrorNorm = norm;
+        if (classifyClaudeFailure(text) === "context_overflow") {
+          // OpenCode reads this as a context overflow. With nothing answered
+          // yet (a turn continuing after a tool call) it compacts the chat
+          // and sends the step again; after partial output it ends the step
+          // with this error instead of taking the text for an answer.
+          overflowed = true;
+          send({
+            error: {
+              message: text,
+              type: failureTypeFor("context_overflow"),
+              code: failureCodeFor("context_overflow"),
+            },
+          });
+          return;
+        }
         if (classifyClaudeFailure(text) === "rate_limit") {
           // The HTTP head is already committed after earlier agent output, so
           // a late 429 is impossible. Send an OpenAI-compatible stream error.
@@ -3052,14 +3075,17 @@ function streamOpenAIResponse(
       }
       const usage = resolveTurnUsage(usageTracker.total(), resultUsage);
       if (!streamClosed) {
-        send({
-          id: completionId,
-          object: "chat.completion.chunk",
-          created,
-          model,
-          choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-          ...(usage ? { usage } : {}),
-        });
+        // The error ended this response: a finish_reason would call it a success.
+        if (!overflowed) {
+          send({
+            id: completionId,
+            object: "chat.completion.chunk",
+            created,
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+            ...(usage ? { usage } : {}),
+          });
+        }
         try {
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();

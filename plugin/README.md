@@ -57,6 +57,7 @@ Most people won't need these. Set them in the environment of the OpenCode server
 | `OPENCODE_CLAUDE_PARKED_TURN_TTL_MS` | Close a turn waiting on tool results after this long (default 1 hour, `0` never) |
 | `OPENCODE_CLAUDE_RATE_LIMIT_FAST_FAIL=0` | Always send turns to Claude, even when a limit is known to be active |
 | `OPENCODE_CLAUDE_DYNAMIC_SECTIONS=keep` | Keep the working directory, memory path and git status in Claude Code's system prompt. By default they go in the first message instead, so every session shares the prompt and a new one reads it from the cache |
+| `CLAUDE_POOL_COMPACTION_DIR` | Where to record that Claude Code compacted a chat itself: one `<sessionID>.json` per chat, ids and token counts only (default `$XDG_CACHE_HOME/claude-pool/compactions`, or under `~/.cache`) |
 
 ## License
 

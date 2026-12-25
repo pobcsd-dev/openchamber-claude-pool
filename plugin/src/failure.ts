@@ -31,11 +31,11 @@ const AUTH_FAILURE_PATTERN =
 
 /**
  * Anthropic's and Claude Code's wordings for a conversation that no longer
- * fits the context window. Kept to phrases OpenCode's own overflow check
- * also knows (packages/ai/src/provider-error.ts).
+ * fits the context window. The last one is Claude Code's text when the
+ * window fills while Claude is writing.
  */
 const CONTEXT_OVERFLOW_PATTERN =
-  /prompt is too long|exceeds the context window|context[_ ]length[_ ]exceeded|exceeds (?:the )?(?:model'?s )?maximum context length|input is too long for requested model|model_context_window_exceeded/i;
+  /prompt is too long|exceeds the context window|context[_ ]length[_ ]exceeded|exceeds (?:the )?(?:model'?s )?maximum context length|input is too long for requested model|model_context_window_exceeded|reached its context window limit/i;
 
 /**
  * Anthropic refusing to count this usage against the plan ("Third-party

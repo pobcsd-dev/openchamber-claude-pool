@@ -9065,7 +9065,7 @@ var init_zod = __esm(() => {
 function isClaudeEffort(value) {
   return typeof value === "string" && EFFORT_LEVELS.includes(value);
 }
-var POOL_PROVIDER_ID = "claude-pool", ACCOUNT_HEADER = "x-claude-pool-account", OPENAI_COMPATIBLE_PACKAGE = "@opencode/ai/providers/openai-compatible", EFFORT_HEADER = "x-opencode-claude-effort", SESSION_HEADER = "x-opencode-claude-session", KIND_HEADER = "x-opencode-claude-kind", DIRECTORY_HEADER = "x-opencode-claude-directory", CONFIG_DIR_HEADER = "x-opencode-claude-config-dir", EFFORT_LEVELS;
+var POOL_PROVIDER_ID = "claude-pool", ACCOUNT_HEADER = "x-claude-pool-account", OPENAI_COMPATIBLE_PACKAGE = "@opencode/ai/providers/openai-compatible", EFFORT_HEADER = "x-opencode-claude-effort", SESSION_HEADER = "x-opencode-claude-session", KIND_HEADER = "x-opencode-claude-kind", DIRECTORY_HEADER = "x-opencode-claude-directory", CONFIG_DIR_HEADER = "x-opencode-claude-config-dir", DISABLE_AUTO_COMPACT_HEADER = "x-opencode-claude-disable-auto-compact", EFFORT_LEVELS;
 var init_constants = __esm(() => {
   EFFORT_LEVELS = [
     "low",
@@ -55076,9 +55076,6 @@ async function startClaudeQuery(params) {
   } else if (isClaudeEffort(effort)) {
     options.thinking = { type: "adaptive" };
   }
-  if (params.autoCompactEnabled !== false) {
-    options.autoCompactEnabled = true;
-  }
   if (params.persistSession === false)
     options.persistSession = false;
   const settings = {};
@@ -55089,6 +55086,12 @@ async function startClaudeQuery(params) {
   if (options.thinking?.type !== "disabled") {
     settings.showThinkingSummaries = true;
     options.extraArgs = { "thinking-display": "summarized" };
+  }
+  if (params.autoCompactEnabled === false) {
+    settings.autoCompactEnabled = false;
+    settings.idleCompaction = false;
+    settings.precomputeCompactionEnabled = false;
+    env.DISABLE_AUTO_COMPACT = "1";
   }
   if (params.fastMode === true)
     settings.fastMode = true;
@@ -55477,6 +55480,71 @@ function resolveClaudeModelSelection(modelId, variant) {
 // plugin/src/index.ts
 init_models();
 
+// plugin/src/opencode-compaction.ts
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import { homedir as homedir6, userInfo } from "node:os";
+import { dirname as dirname6, join as join7, resolve as resolve3 } from "node:path";
+init_models();
+var CONFIG_NAMES = ["opencode.json", "opencode.jsonc"];
+function parseJsonc(text) {
+  const plain = text.replace(/^\uFEFF/, "").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, string) => string ?? "").replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (_, string) => string ?? "");
+  return JSON.parse(plain);
+}
+var systemConfig = {
+  directory: process.platform === "darwin" ? "/Library/Application Support/opencode" : "/etc/opencode"
+};
+var isSet = (flag) => flag === "1" || flag?.toLowerCase() === "true";
+function openCodeAutoCompacts({ directory, project }) {
+  const env = process.env;
+  const inDir = (dir) => CONFIG_NAMES.map((name) => join7(dir, name));
+  const globalDir = env.OPENCODE_CONFIG_DIR || join7(env.XDG_CONFIG_HOME || join7(homedir6(), ".config"), "opencode");
+  if (process.platform === "win32")
+    throw new Error("a registry policy may apply");
+  const managed = "/Library/Managed Preferences";
+  const plist = "ai.opencode.managed.plist";
+  const unclear = [join7(globalDir, "project", project.id)];
+  if (process.platform === "darwin")
+    unclear.push(join7(managed, userInfo().username, plist), join7(managed, plist));
+  for (const path of unclear)
+    if (existsSync4(path))
+      throw new Error(`${path} may apply`);
+  const dirs = [];
+  if (!isSet(env.OPENCODE_CONFIG_PROJECT_DISABLE ?? env.OPENCODE_DISABLE_PROJECT_CONFIG)) {
+    for (let dir = resolve3(directory);dirs[0] !== dir; dir = dirname6(dir))
+      dirs.unshift(dir);
+  }
+  const read = (files) => files.filter((file) => existsSync4(file)).map((file) => readFileSync4(file, "utf8"));
+  const lowestFirst = [
+    ...read([
+      ...inDir(globalDir),
+      ...env.OPENCODE_CONFIG ? [resolve3(env.OPENCODE_CONFIG)] : [],
+      ...dirs.flatMap(inDir),
+      ...dirs.flatMap((dir) => inDir(join7(dir, ".opencode")))
+    ]),
+    ...env.OPENCODE_CONFIG_CONTENT ? [env.OPENCODE_CONFIG_CONTENT] : [],
+    ...read(inDir(systemConfig.directory))
+  ];
+  const auto = lowestFirst.map((text) => parseJsonc(text)?.compaction?.auto).filter((value) => typeof value === "boolean").at(-1);
+  if (auto === undefined)
+    throw new Error("no config sets compaction.auto");
+  return auto;
+}
+var isTokenCount = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+async function openCodeCompactsFirst(ctx, ref) {
+  try {
+    const window = getClaudeModels().find((model) => model.id === ref.id)?.contextWindow;
+    if (!window)
+      return false;
+    const { data } = await ctx.model.list();
+    const limit = data.find((model) => model.providerID === ref.providerID && model.id === ref.id)?.limit;
+    const effective = Math.min(...[limit?.input, limit?.context].filter(isTokenCount));
+    return effective < window && openCodeAutoCompacts(ctx.location);
+  } catch (err) {
+    log.info("[opencode-claude] could not tell whether OpenCode compacts first; Claude Code keeps its own setting", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 // plugin/src/bridge-pool.ts
 var RUNTIME_KEY = Symbol.for("@openchamber/opencode-claude/bridge-runtime/v1");
 var bridgeRuntime = globalThis[RUNTIME_KEY] ??= { bridges: new Map, stopping: new Map, holders: 0 };
@@ -55580,9 +55648,9 @@ function openCodeToolName(mcpName) {
 }
 
 // plugin/src/opencode-context.ts
-import { readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, parse as parse8 } from "node:path";
+import { readFileSync as readFileSync5, realpathSync as realpathSync2 } from "node:fs";
+import { homedir as homedir7 } from "node:os";
+import { dirname as dirname7, isAbsolute as isAbsolute3, join as join8, parse as parse8 } from "node:path";
 
 // plugin/src/prompt.ts
 import { createHash as createHash3 } from "node:crypto";
@@ -56907,7 +56975,7 @@ function customAgentPrompt(messages) {
 var INSTRUCTIONS_FROM = /^Instructions from: (.+?)[\t ]*\r?$/gm;
 function readText(path) {
   try {
-    return readFileSync4(path, "utf8");
+    return readFileSync5(path, "utf8");
   } catch {
     return null;
   }
@@ -56924,7 +56992,7 @@ function projectDirs(cwd) {
   let dir = realPath(cwd);
   for (;; ) {
     dirs.add(dir);
-    const parent = dirname6(dir);
+    const parent = dirname7(dir);
     if (parent === dir)
       break;
     dir = parent;
@@ -56936,18 +57004,18 @@ function claudeCodeReadsAgentsMd(path, dirs) {
   const { base } = parse8(real);
   if (base !== "AGENTS.md")
     return false;
-  const dir = dirname6(real);
-  return dirs.has(dir) || parse8(dir).base === ".claude" && dirs.has(dirname6(dir));
+  const dir = dirname7(real);
+  return dirs.has(dir) || parse8(dir).base === ".claude" && dirs.has(dirname7(dir));
 }
 function claudeMdFiles(cwd, configDir) {
-  const files = [join7(claudeConfigDir(configDir), "CLAUDE.md")];
+  const files = [join8(claudeConfigDir(configDir), "CLAUDE.md")];
   let dir = cwd;
   const { root } = parse8(cwd);
   for (;; ) {
-    files.push(join7(dir, "CLAUDE.md"), join7(dir, "CLAUDE.local.md"), join7(dir, ".claude", "CLAUDE.md"));
+    files.push(join8(dir, "CLAUDE.md"), join8(dir, "CLAUDE.local.md"), join8(dir, ".claude", "CLAUDE.md"));
     if (dir === root)
       break;
-    const parent = dirname6(dir);
+    const parent = dirname7(dir);
     if (parent === dir)
       break;
     dir = parent;
@@ -56964,9 +57032,9 @@ function importsOf(file, text) {
   for (const match of stripCode(text).matchAll(IMPORT)) {
     let target = match[1].replace(/\\ /g, " ");
     if (target === "~" || target.startsWith("~/") || target.startsWith("~\\")) {
-      target = join7(homedir6(), target.slice(1));
+      target = join8(homedir7(), target.slice(1));
     }
-    out.push(isAbsolute3(target) ? target : join7(dirname6(file), target));
+    out.push(isAbsolute3(target) ? target : join8(dirname7(file), target));
   }
   return out;
 }
@@ -57030,7 +57098,7 @@ function mcpInstructions(messages) {
     return "";
   return system.slice(start, end + "</mcp_instructions>".length).trim();
 }
-var CONTEXT_BLOCK = /<context key="[^"\n]+">\n[\s\S]*?\n<\/context>/g;
+var CONTEXT_BLOCK = /<context key="[^"\n]+">(?:\n[\s\S]*?\n|[^\n]*?)<\/context>/g;
 function leadingSystemEnd(messages) {
   let i = 0;
   while (i < messages.length && messages[i]?.role === "system")
@@ -57046,16 +57114,16 @@ function sessionContextBlocks(messages) {
 
 // plugin/src/rate-limit.ts
 import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync4, mkdirSync as mkdirSync6, readFileSync as readFileSync5, writeFileSync as writeFileSync3 } from "node:fs";
-import { homedir as homedir7 } from "node:os";
-import { dirname as dirname7, join as join8 } from "node:path";
+import { existsSync as existsSync5, mkdirSync as mkdirSync6, readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir8 } from "node:os";
+import { dirname as dirname8, join as join9 } from "node:path";
 var FALLBACK_BLOCK_MS = 10 * 60 * 1000;
 var REJECTION_EVENT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 function storePath(configDir) {
   const override = process.env.OPENCODE_CLAUDE_RATE_LIMIT_STORE?.trim();
   const xdg = process.env.XDG_DATA_HOME;
-  const base = xdg ? xdg : join8(homedir7(), ".local", "share");
-  const path = override || join8(base, "opencode-claude", "rate-limit.json");
+  const base = xdg ? xdg : join9(homedir8(), ".local", "share");
+  const path = override || join9(base, "opencode-claude", "rate-limit.json");
   if (!configDir)
     return path;
   const account = createHash4("sha256").update(configDir).digest("hex").slice(0, 12);
@@ -57063,10 +57131,10 @@ function storePath(configDir) {
 }
 function readState(configDir) {
   const path = storePath(configDir);
-  if (!existsSync4(path))
+  if (!existsSync5(path))
     return null;
   try {
-    const parsed = JSON.parse(readFileSync5(path, "utf8"));
+    const parsed = JSON.parse(readFileSync6(path, "utf8"));
     if (!parsed || typeof parsed !== "object")
       return null;
     return parsed;
@@ -57081,7 +57149,7 @@ function setRateLimitListener(fn) {
 function writeState(state, configDir, source) {
   try {
     const path = storePath(configDir);
-    mkdirSync6(dirname7(path), { recursive: true });
+    mkdirSync6(dirname8(path), { recursive: true });
     writeFileSync3(path, JSON.stringify(state, null, 2) + `
 `, "utf8");
     try {
@@ -57345,7 +57413,7 @@ function maybeRateLimitNote(state, fresh) {
 
 // plugin/src/failure.ts
 var AUTH_FAILURE_PATTERN = /invalid_grant|refresh token (not found|invalid|expired)|invalid[_ -]?api[_ -]?key|authentication_error|authentication failed|unauthorized|not logged in|not authenticated|please (run )?\/?login|oauth token (is )?(expired|invalid|revoked)|access token (is )?(expired|invalid|revoked)|credentials (are )?(expired|invalid|revoked)|token (has )?expired|\b401\b/i;
-var CONTEXT_OVERFLOW_PATTERN = /prompt is too long|exceeds the context window|context[_ ]length[_ ]exceeded|exceeds (?:the )?(?:model'?s )?maximum context length|input is too long for requested model|model_context_window_exceeded/i;
+var CONTEXT_OVERFLOW_PATTERN = /prompt is too long|exceeds the context window|context[_ ]length[_ ]exceeded|exceeds (?:the )?(?:model'?s )?maximum context length|input is too long for requested model|model_context_window_exceeded|reached its context window limit/i;
 var BILLING_FAILURE_PATTERN = /draw from extra usage|extra usage (?:is )?(?:not enabled|disabled|required|exhausted|limit)|out of extra usage|credit balance is too low/i;
 var IMAGE_FAILURE_PATTERN = /could not process image|\bimage\b[^\n]*?\b(?:exceeds?|too large|could not be processed|is not valid|invalid|unsupported|not supported|dimensions)\b/i;
 var REFUSAL_PATTERN = /^Claude declined this request\b/;
@@ -57522,29 +57590,29 @@ init_constants();
 // plugin/src/session-store.ts
 import {
   closeSync as closeSync3,
-  existsSync as existsSync5,
+  existsSync as existsSync6,
   fstatSync,
   mkdirSync as mkdirSync7,
   openSync as openSync3,
-  readFileSync as readFileSync6,
+  readFileSync as readFileSync7,
   readSync as readSync2,
   readdirSync as readdirSync2,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { homedir as homedir8 } from "node:os";
-import { dirname as dirname8, join as join9 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { dirname as dirname9, join as join10 } from "node:path";
 var MAX_TURN_BOUNDARIES = 100;
 function storePath2() {
   const xdg = process.env.XDG_DATA_HOME;
-  const base = xdg ? xdg : join9(homedir8(), ".local", "share");
-  return join9(base, "opencode-claude", "sessions.json");
+  const base = xdg ? xdg : join10(homedir9(), ".local", "share");
+  return join10(base, "opencode-claude", "sessions.json");
 }
 function readStore() {
   const path = storePath2();
-  if (!existsSync5(path))
+  if (!existsSync6(path))
     return {};
   try {
-    const parsed = JSON.parse(readFileSync6(path, "utf8"));
+    const parsed = JSON.parse(readFileSync7(path, "utf8"));
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -57552,7 +57620,7 @@ function readStore() {
 }
 function writeStore(store) {
   const path = storePath2();
-  mkdirSync7(dirname8(path), { recursive: true });
+  mkdirSync7(dirname9(path), { recursive: true });
   writeFileSync4(path, JSON.stringify(store, null, 2) + `
 `, "utf8");
 }
@@ -57826,7 +57894,7 @@ function findClaudeSessionFile(foreignSessionId, configDir) {
   const id = foreignSessionId.trim();
   if (!id)
     return null;
-  const projectsDir = join9(claudeConfigDir(configDir), "projects");
+  const projectsDir = join10(claudeConfigDir(configDir), "projects");
   let projectDirs;
   try {
     projectDirs = readdirSync2(projectsDir);
@@ -57834,11 +57902,72 @@ function findClaudeSessionFile(foreignSessionId, configDir) {
     return null;
   }
   for (const dir of projectDirs) {
-    const candidate = join9(projectsDir, dir, `${id}.jsonl`);
-    if (existsSync5(candidate))
+    const candidate = join10(projectsDir, dir, `${id}.jsonl`);
+    if (existsSync6(candidate))
       return candidate;
   }
   return null;
+}
+
+// plugin/src/compaction-signal.ts
+import { mkdirSync as mkdirSync8, readFileSync as readFileSync8, renameSync as renameSync4, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
+import { homedir as homedir10 } from "node:os";
+import { join as join11, resolve as resolve4 } from "node:path";
+function compactionSignalDir() {
+  const override = process.env.CLAUDE_POOL_COMPACTION_DIR?.trim();
+  if (override)
+    return resolve4(override);
+  const cache = process.env.XDG_CACHE_HOME?.trim() || join11(homedir10(), ".cache");
+  return join11(cache, "claude-pool", "compactions");
+}
+function compactionSignalFile(sessionID) {
+  return join11(compactionSignalDir(), `${sessionID.replace(/[^A-Za-z0-9_-]/g, "_")}.json`);
+}
+var written2 = new Set;
+function alreadyInFile(file, key) {
+  try {
+    const last = JSON.parse(readFileSync8(file, "utf8"));
+    return `${last?.sdkSessionId} ${last?.uuid}` === key;
+  } catch {
+    return false;
+  }
+}
+function recordCompactionSignal(event, chat) {
+  const e = event;
+  if (e?.type !== "system" || e.subtype !== "compact_boundary")
+    return;
+  if (typeof e.uuid !== "string" || typeof e.session_id !== "string")
+    return;
+  const key = `${e.session_id} ${e.uuid}`;
+  if (written2.has(key))
+    return;
+  let temp;
+  try {
+    const file = compactionSignalFile(chat.sessionID);
+    if (!alreadyInFile(file, key)) {
+      const meta = e.compact_metadata ?? {};
+      const signal = {
+        uuid: e.uuid,
+        sdkSessionId: e.session_id,
+        conversationKey: chat.conversationKey,
+        sessionID: chat.sessionID,
+        ...typeof meta.trigger === "string" ? { trigger: meta.trigger } : {},
+        ...typeof meta.pre_tokens === "number" ? { preTokens: meta.pre_tokens } : {},
+        ...typeof meta.post_tokens === "number" ? { postTokens: meta.post_tokens } : {},
+        timestamp: new Date().toISOString()
+      };
+      mkdirSync8(compactionSignalDir(), { recursive: true, mode: 448 });
+      temp = `${file}.${process.pid}.tmp`;
+      writeFileSync5(temp, `${JSON.stringify(signal)}
+`, { mode: 384 });
+      renameSync4(temp, file);
+    }
+    written2.add(key);
+  } catch (err) {
+    if (temp)
+      rmSync2(temp, { force: true });
+    log.warn("[opencode-claude] could not write the compaction signal", err instanceof Error ? err.message : err);
+  }
 }
 
 // plugin/src/node-serve.ts
@@ -58065,8 +58194,8 @@ function installPoolStateBridge(dataDir = poolDataDir()) {
 }
 
 // plugin/src/migrate.ts
-import { cpSync, existsSync as existsSync6, mkdirSync as mkdirSync8, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync3 } from "node:fs";
-import { dirname as dirname9, join as join10, relative as relative2, resolve as resolve3 } from "node:path";
+import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync9, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
+import { dirname as dirname10, join as join12, relative as relative2, resolve as resolve5 } from "node:path";
 
 // shared/router.ts
 var FULL_PERCENT = 100;
@@ -58305,29 +58434,29 @@ function exhausted(enabled, state) {
 // plugin/src/migrate.ts
 function migrateTranscript(sessionId, fromDir, toDir) {
   try {
-    if (resolve3(fromDir) === resolve3(toDir))
+    if (resolve5(fromDir) === resolve5(toDir))
       return false;
     const src = findClaudeSessionFile(sessionId, fromDir);
     if (!src)
       return false;
-    const rel = relative2(join10(fromDir, "projects"), src);
+    const rel = relative2(join12(fromDir, "projects"), src);
     if (rel.startsWith(".."))
       return false;
-    const dest = join10(toDir, "projects", rel);
-    if (!(existsSync6(dest) && statSync3(dest).mtimeMs >= statSync3(src).mtimeMs)) {
-      mkdirSync8(dirname9(dest), { recursive: true });
+    const dest = join12(toDir, "projects", rel);
+    if (!(existsSync7(dest) && statSync3(dest).mtimeMs >= statSync3(src).mtimeMs)) {
+      mkdirSync9(dirname10(dest), { recursive: true });
       const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
       try {
         cpSync(src, tmp, { preserveTimestamps: true });
-        renameSync4(tmp, dest);
+        renameSync5(tmp, dest);
       } catch (error) {
-        rmSync2(tmp, { force: true });
+        rmSync3(tmp, { force: true });
         throw error;
       }
     }
-    const sidecar = join10(dirname9(src), sessionId);
-    if (existsSync6(sidecar)) {
-      cpSync(sidecar, join10(dirname9(dest), sessionId), { recursive: true, force: false, errorOnExist: false });
+    const sidecar = join12(dirname10(src), sessionId);
+    if (existsSync7(sidecar)) {
+      cpSync(sidecar, join12(dirname10(dest), sessionId), { recursive: true, force: false, errorOnExist: false });
     }
     return true;
   } catch (error) {
@@ -58347,9 +58476,9 @@ function installTranscriptMigration() {
 
 // shared/creds.ts
 import { execFile } from "node:child_process";
-import { readFileSync as readFileSync7 } from "node:fs";
-import { homedir as homedir9 } from "node:os";
-import { join as join11 } from "node:path";
+import { readFileSync as readFileSync9 } from "node:fs";
+import { homedir as homedir11 } from "node:os";
+import { join as join13 } from "node:path";
 var defaultExec = (file, args) => new Promise((resolve, reject) => {
   execFile(file, args, { timeout: 1e4, encoding: "utf8", windowsHide: true }, (err, stdout) => err ? reject(err) : resolve(stdout));
 });
@@ -58370,9 +58499,9 @@ function parseCredentialBlob(raw) {
 var errCode = (err) => err?.code;
 async function readCredentialDetailed(configDir, deps = {}) {
   const platform = deps.platform ?? process.platform;
-  const home = deps.home ?? homedir9();
+  const home = deps.home ?? homedir11();
   const exec = deps.exec ?? defaultExec;
-  const readFile = deps.readFile ?? ((p) => readFileSync7(p, "utf8"));
+  const readFile = deps.readFile ?? ((p) => readFileSync9(p, "utf8"));
   const dir = platform === "win32" ? configDir : normalizeDir(configDir, home);
   let message;
   if (platform === "darwin") {
@@ -58387,7 +58516,7 @@ async function readCredentialDetailed(configDir, deps = {}) {
     }
   }
   try {
-    const cred = parseCredentialBlob(readFile(join11(dir, ".credentials.json")));
+    const cred = parseCredentialBlob(readFile(join13(dir, ".credentials.json")));
     if (cred)
       return { cred };
   } catch (err) {
@@ -59837,7 +59966,7 @@ ${sessionContext}`] : []
     fastMode,
     env,
     mcpServers: isMetaRequest ? undefined : mcpServers,
-    autoCompactEnabled: !isMetaRequest,
+    autoCompactEnabled: isMetaRequest || req.headers.get(DISABLE_AUTO_COMPACT_HEADER) === "1" ? false : undefined,
     maxTurns: isMetaRequest ? 1 : undefined,
     persistSession: isMetaRequest ? false : undefined,
     isolateMcp: true,
@@ -59869,6 +59998,9 @@ ${sessionContext}`] : []
   };
   if (!isMetaRequest) {
     handle.onEvent((event) => {
+      if (sessionHeader) {
+        recordCompactionSignal(event, { conversationKey, sessionID: sessionHeader });
+      }
       const sessionId = extractSessionId(event);
       if (!sessionId)
         return;
@@ -60552,11 +60684,23 @@ function streamOpenAIResponse(events, model, bridge, options) {
         const mapState = { messageId: null, configDir: bridge.configDir };
         let resultUsage = null;
         let lastErrorNorm = null;
+        let overflowed = false;
         const sendError = (text) => {
           const norm = normalizeClaudeErrorText(text);
-          if (!norm || norm === lastErrorNorm)
+          if (!norm || norm === lastErrorNorm || overflowed)
             return;
           lastErrorNorm = norm;
+          if (classifyClaudeFailure(text) === "context_overflow") {
+            overflowed = true;
+            send({
+              error: {
+                message: text,
+                type: failureTypeFor("context_overflow"),
+                code: failureCodeFor("context_overflow")
+              }
+            });
+            return;
+          }
           if (classifyClaudeFailure(text) === "rate_limit") {
             send({
               error: {
@@ -60705,14 +60849,16 @@ function streamOpenAIResponse(events, model, bridge, options) {
         }
         const usage = resolveTurnUsage(usageTracker.total(), resultUsage);
         if (!streamClosed) {
-          send({
-            id: completionId,
-            object: "chat.completion.chunk",
-            created,
-            model,
-            choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-            ...usage ? { usage } : {}
-          });
+          if (!overflowed) {
+            send({
+              id: completionId,
+              object: "chat.completion.chunk",
+              created,
+              model,
+              choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+              ...usage ? { usage } : {}
+            });
+          }
           try {
             controller.enqueue(encoder.encode(`data: [DONE]
 
@@ -61119,6 +61265,9 @@ var ClaudeCodePlugin = {
       request.headers[KIND_HEADER] = request.kind;
       request.headers[ACCOUNT_HEADER] = account;
       applyClaudeRequestContextHeaders(request.headers, directory, request.sessionID);
+      if (request.kind === "primary" && await openCodeCompactsFirst(ctx, request.model)) {
+        request.headers[DISABLE_AUTO_COMPACT_HEADER] = "1";
+      }
       rememberSessionProvider(request.sessionID, providerID);
     });
     const cliPresent = await probeCliPresence();

@@ -12,6 +12,8 @@ export const KIND_HEADER = "x-opencode-claude-kind";
 export const DIRECTORY_HEADER = "x-opencode-claude-directory";
 /** Claude Code config directory mapped to that project (`configDirs` option), URI-encoded. */
 export const CONFIG_DIR_HEADER = "x-opencode-claude-config-dir";
+/** "1" when OpenCode compacts this chat first, so Claude Code must not. */
+export const DISABLE_AUTO_COMPACT_HEADER = "x-opencode-claude-disable-auto-compact";
 
 export const EFFORT_LEVELS = [
   "low",

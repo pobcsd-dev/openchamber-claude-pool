@@ -313,8 +313,11 @@ export type StartClaudeQueryParams = {
   pathToClaudeCodeExecutable?: string;
   /** Required when permissionMode is bypassPermissions. */
   allowDangerouslySkipPermissions?: boolean;
-  /** Auto-compact long conversations (Claude Code default). */
-  autoCompactEnabled?: boolean;
+  /**
+   * false turns off every automatic compaction Claude Code does. Unset keeps
+   * the user's own setting; there is no reason to force it on.
+   */
+  autoCompactEnabled?: false;
   /** Stop utility queries such as title generation after one model turn. */
   maxTurns?: number;
   /** false keeps one-shot utility turns out of ~/.claude/projects history. */
@@ -405,10 +408,6 @@ export async function startClaudeQuery(
     options.thinking = { type: "adaptive" };
   }
 
-  if (params.autoCompactEnabled !== false) {
-    options.autoCompactEnabled = true;
-  }
-
   if (params.persistSession === false) options.persistSession = false;
 
   const settings: Record<string, unknown> = {};
@@ -423,6 +422,16 @@ export async function startClaudeQuery(
   if ((options.thinking as { type?: string } | undefined)?.type !== "disabled") {
     settings.showThinkingSummaries = true;
     options.extraArgs = { "thinking-display": "summarized" };
+  }
+
+  // These are Claude Code settings, not SDK options: `autoCompactEnabled` on
+  // the options object itself is ignored. The env variable also covers a
+  // settings source that ranks above these.
+  if (params.autoCompactEnabled === false) {
+    settings.autoCompactEnabled = false;
+    settings.idleCompaction = false;
+    settings.precomputeCompactionEnabled = false;
+    env.DISABLE_AUTO_COMPACT = "1";
   }
 
   // The SDK's opt-in: without it the CLI reports fast mode off with
