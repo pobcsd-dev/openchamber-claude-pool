@@ -108,8 +108,11 @@ async function main() {
         { type: "system", subtype: "model_refusal_no_fallback" },
         { type: "result", subtype: "success", is_error: true, result },
       ]);
-      const res = await post(`refusal-${code}`, { stream: false, messages: [{ role: "user", content: "hi" }] });
-      assert.equal((await res.json()).error.code, code);
+      for (const stream of [false, true]) {
+        const res = await post(`refusal-${code}-${stream}`, { stream, messages: [{ role: "user", content: "hi" }] });
+        assert.equal(res.status, code === "claude_session_limit" ? 429 : 400);
+        assert.equal((await res.json()).error.code, code);
+      }
     }
 
     // Image errors → non-retryable 400.

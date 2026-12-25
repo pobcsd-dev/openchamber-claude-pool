@@ -56862,6 +56862,12 @@ function createTurnInput(first) {
     wake?.();
     wake = null;
   };
+  const end = () => {
+    done = true;
+    for (const entry of queue.splice(0))
+      entry.settle(false);
+    notify();
+  };
   const firstPrompt = typeof first === "string" ? { type: "user", message: { role: "user", content: first }, parent_tool_use_id: null } : first;
   async function* stream() {
     try {
@@ -56869,46 +56875,46 @@ function createTurnInput(first) {
       while (!done) {
         const entry = queue.shift();
         if (entry) {
-          entry.taken();
+          entry.settle(true);
           yield entry.prompt;
           continue;
         }
         await new Promise((resolve) => wake = resolve);
       }
     } finally {
-      done = true;
-      for (const entry of queue.splice(0))
-        entry.taken();
+      end();
     }
   }
   return {
     stream: stream(),
     push(content) {
       if (done)
-        return Promise.resolve();
+        return Promise.resolve(false);
       return new Promise((resolve) => {
-        const timer = setTimeout(resolve, TURN_INPUT_TAKE_MS);
-        timer.unref?.();
-        const taken = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        queue.push({
+        const entry = {
           prompt: {
             type: "user",
             message: { role: "user", content },
             parent_tool_use_id: null,
             priority: "next"
           },
-          taken
-        });
+          settle(taken) {
+            clearTimeout(timer);
+            resolve(taken);
+          }
+        };
+        const timer = setTimeout(() => {
+          const index = queue.indexOf(entry);
+          if (index >= 0)
+            queue.splice(index, 1);
+          resolve(false);
+        }, TURN_INPUT_TAKE_MS);
+        timer.unref?.();
+        queue.push(entry);
         notify();
       });
     },
-    end() {
-      done = true;
-      notify();
-    },
+    end,
     ended: () => done
   };
 }
@@ -57620,7 +57626,8 @@ import {
   fstatSync,
   openSync as openSync3,
   readSync as readSync2,
-  readdirSync as readdirSync2
+  readdirSync as readdirSync2,
+  renameSync as renameSync4
 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { join as join10 } from "node:path";
@@ -57635,7 +57642,7 @@ function loadStore(path) {
   if (parsed === undefined)
     return {};
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Invalid Claude session store");
+    throw new SyntaxError("Invalid Claude session store");
   }
   return parsed;
 }
@@ -57658,6 +57665,29 @@ var { written, pendingTurns } = globalThis[STORE_STATE] ??= {
   written: new Map,
   pendingTurns: new Map
 };
+function loadLocked2(path) {
+  try {
+    return loadStore(path);
+  } catch (err) {
+    if (!(err instanceof SyntaxError))
+      throw err;
+    const backup = existsSync6(`${path}.bak`) ? `${path}.bak.${Date.now()}` : `${path}.bak`;
+    renameSync4(path, backup);
+    for (const key of written.keys()) {
+      if (key.startsWith(`${path}\x00`))
+        written.delete(key);
+    }
+    log.warn("[opencode-claude] invalid sessions.json moved to a backup", { backup });
+    return {};
+  }
+}
+function withStoreLock(path, mutate) {
+  try {
+    withLock(`${path}.lock`, () => mutate(loadLocked2(path)));
+  } catch (err) {
+    log.warn("[opencode-claude] could not update sessions.json", err instanceof Error ? err.message : String(err));
+  }
+}
 function sameBinding(a, b) {
   return !!a && a.foreignSessionId === b.foreignSessionId && a.leafUuid === b.leafUuid && a.modelId === b.modelId && a.cwd === b.cwd && JSON.stringify(a.turns ?? []) === JSON.stringify(b.turns ?? []);
 }
@@ -57666,30 +57696,31 @@ function sameBoundary(a, b) {
 }
 function updateBinding(conversationKey, update) {
   const path = storePath2();
-  withLock(`${path}.lock`, () => {
-    const store = loadStore(path);
+  const key = `${path}\x00${conversationKey}`;
+  withStoreLock(path, (store) => {
     const previous = store[conversationKey];
-    const next = update(previous);
+    const next = update(previous, key);
     if (!next)
       return;
     if (!sameBinding(previous, next)) {
       store[conversationKey] = { ...next, updatedAt: Date.now() };
       writeJsonAtomic(path, store);
     }
-    written.set(`${path}\x00${conversationKey}`, next);
-    pendingTurns.delete(conversationKey);
+    written.set(key, next);
+    pendingTurns.delete(key);
   });
 }
 function setForeignSessionId(conversationKey, foreignSessionId, meta) {
-  const cached = written.get(`${storePath2()}\x00${conversationKey}`);
-  if (cached && !pendingTurns.has(conversationKey) && cached.foreignSessionId === foreignSessionId && cached.modelId === meta?.modelId && cached.cwd === meta?.cwd && (meta?.leafUuid === undefined || meta.leafUuid === cached.leafUuid)) {
+  const key = `${storePath2()}\x00${conversationKey}`;
+  const cached = written.get(key);
+  if (cached && !pendingTurns.has(key) && cached.foreignSessionId === foreignSessionId && cached.modelId === meta?.modelId && cached.cwd === meta?.cwd && (meta?.leafUuid === undefined || meta.leafUuid === cached.leafUuid)) {
     return;
   }
   updateBinding(conversationKey, (previous) => {
     const sameSession = previous?.foreignSessionId === foreignSessionId;
     const leafUuid = meta?.leafUuid ?? (sameSession ? previous?.leafUuid : undefined);
     let turns = (previous?.turns ?? []).map((turn) => turn.sessionId || sameSession || !previous ? { ...turn } : { ...turn, sessionId: previous.foreignSessionId });
-    for (const pending of pendingTurns.get(conversationKey) ?? []) {
+    for (const pending of pendingTurns.get(key) ?? []) {
       if (!sameBoundary(turns.at(-1), pending))
         turns.push({ ...pending });
     }
@@ -57711,7 +57742,7 @@ function getSessionTurns(conversationKey) {
   return readStore()[conversationKey]?.turns ?? [];
 }
 function recordTurnStart(conversationKey, boundary, before) {
-  updateBinding(conversationKey, (binding) => {
+  updateBinding(conversationKey, (binding, key) => {
     const turns = [...binding?.turns ?? []];
     if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
       turns.push(atLeaf(before, binding));
@@ -57720,7 +57751,7 @@ function recordTurnStart(conversationKey, boundary, before) {
       turns.push(atLeaf(boundary, binding));
     }
     if (!binding) {
-      pendingTurns.set(conversationKey, turns);
+      pendingTurns.set(key, turns);
       return;
     }
     const { updatedAt: _updatedAt, ...stored } = binding;
@@ -57902,10 +57933,10 @@ function chainEntryUuid(line) {
 }
 function clearForeignSessionId(conversationKey) {
   const path = storePath2();
-  withLock(`${path}.lock`, () => {
-    pendingTurns.delete(conversationKey);
-    written.delete(`${path}\x00${conversationKey}`);
-    const store = loadStore(path);
+  const key = `${path}\x00${conversationKey}`;
+  pendingTurns.delete(key);
+  written.delete(key);
+  withStoreLock(path, (store) => {
     if (!(conversationKey in store))
       return;
     delete store[conversationKey];
@@ -57941,7 +57972,7 @@ function findClaudeSessionFile(foreignSessionId, configDir) {
 }
 
 // plugin/src/compaction-signal.ts
-import { mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync5, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
 import { join as join11, resolve as resolve4 } from "node:path";
 function compactionSignalDir() {
@@ -57991,7 +58022,7 @@ function recordCompactionSignal(event, chat) {
       temp = `${file}.${process.pid}.tmp`;
       writeFileSync4(temp, `${JSON.stringify(signal)}
 `, { mode: 384 });
-      renameSync4(temp, file);
+      renameSync5(temp, file);
     }
     written2.add(key);
   } catch (err) {
@@ -58226,7 +58257,7 @@ function installPoolStateBridge(dataDir = poolDataDir()) {
 }
 
 // plugin/src/migrate.ts
-import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync8, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
+import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync8, renameSync as renameSync6, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
 import { dirname as dirname9, join as join12, relative as relative2, resolve as resolve5 } from "node:path";
 
 // shared/router.ts
@@ -58481,7 +58512,7 @@ function migrateTranscript(sessionId, fromDir, toDir) {
       const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
       try {
         cpSync(src, tmp, { preserveTimestamps: true });
-        renameSync5(tmp, dest);
+        renameSync6(tmp, dest);
       } catch (error) {
         rmSync3(tmp, { force: true });
         throw error;
@@ -59536,11 +59567,10 @@ async function handleChatCompletions(req, body) {
       if (steerAsInput) {
         for (const [i, m] of freshSteering.entries()) {
           const prompt = Array.isArray(m.prompt) ? await downscaleAnthropicBlocksAsync(m.prompt) : m.prompt;
-          if (existing.input.ended()) {
+          if (!await existing.input.push(prompt)) {
             steering = await downscaleMcpContentAsync(freshSteering.slice(i).flatMap((s) => s.blocks));
             break;
           }
-          await existing.input.push(prompt);
         }
       } else if (steeringToolId !== undefined) {
         steering = await downscaleMcpContentAsync(steeringBlocks);
@@ -60591,7 +60621,11 @@ async function probeTurnEvents(events) {
     try {
       await iterator.return?.(undefined);
     } catch {}
-    return { status: "failed", errorText: refusal ?? errorText };
+    const kind = classifyClaudeFailure(errorText);
+    return {
+      status: "failed",
+      errorText: kind === "rate_limit" || kind === "context_overflow" ? errorText : refusal ?? errorText
+    };
   };
   try {
     while (true) {
