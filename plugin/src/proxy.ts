@@ -112,6 +112,7 @@ import {
   promptAsStream,
   createTurnInput,
   userHistoryFingerprints,
+  userHistoryText,
   withConversationContext,
   withLeadingText,
   buildRuntimeInstructions,
@@ -674,7 +675,9 @@ type ChatTurnProfile = {
   effort?: ClaudeEffort;
 };
 
-const chatTurnProfiles = new Map<string, ChatTurnProfile>();
+const CHAT_PROFILES = Symbol.for("opencode-claude.chatTurnProfiles");
+const chatTurnProfiles = ((globalThis as Record<symbol, unknown>)[CHAT_PROFILES] ??=
+  new Map()) as Map<string, ChatTurnProfile>;
 const MAX_CHAT_TURN_PROFILES = 64;
 
 /** Where in the chat's Claude session a compaction summary picks up. */
@@ -1103,10 +1106,16 @@ async function handleChatCompletions(
       // the results. Inside a tool result Claude reads them as tool output,
       // which it may rightly distrust as an injected instruction.
       if (steerAsInput) {
-        for (const m of freshSteering) {
+        for (const [i, m] of freshSteering.entries()) {
           const prompt = Array.isArray(m.prompt)
             ? await downscaleAnthropicBlocksAsync(m.prompt)
             : m.prompt;
+          if (existing.input!.ended()) {
+            // The input closed during resize. Only the unpushed messages
+            // still need to travel with the tool result.
+            steering = await downscaleMcpContentAsync(freshSteering.slice(i).flatMap((s) => s.blocks));
+            break;
+          }
           await existing.input!.push(prompt);
         }
       } else if (steeringToolId !== undefined) {
@@ -1115,7 +1124,7 @@ async function handleChatCompletions(
       for (const entry of claimed) {
         const result = await downscaleMcpContentAsync(entry.rawResult);
         entry.tool.resolve(
-          entry.toolId === steeringToolId && !steerAsInput
+          entry.toolId === steeringToolId
             ? withSteering(result, steering)
             : result,
         );
@@ -1123,7 +1132,10 @@ async function handleChatCompletions(
       if (steeringToolId) {
         // The history now ends at the steering message: a later revert to
         // before it rewinds to where the turn was when it arrived.
-        if (!existing.metaKind) {
+        const userSteered = freshSteering.some((m) =>
+          m.blocks.some((b) => b.type !== "text") || userHistoryText(m.blocks),
+        );
+        if (!existing.metaKind && userSteered) {
           const prints = userHistoryFingerprints(messages);
           if (prints.length > 0) {
             recordTurnStart(existing.conversationKey, { count: prints.length, hash: prints.at(-1)! });
@@ -1414,7 +1426,7 @@ async function startNewTurn(input: {
   // early. Each new user message is checked against Claude once (a limited
   // account is refused before any generation); OpenCode's automatic retries
   // of the same request stay blocked until the reset.
-  const gateKey = `${conversationKey}:${messages.length}`;
+  const gateKey = `${configDir ?? ""}:${conversationKey}:${messages.length}`;
   const gate = rateLimitGate(Date.now(), configDir);
   const alreadyTried = gateChecked.has(gateKey);
   rememberGateCheck(gateKey);
@@ -2494,12 +2506,12 @@ async function collectTurnResponse(
     const norm = normalizeClaudeErrorText(text);
     if (!norm || norm === lastErrorNorm) return;
     lastErrorNorm = norm;
-    // The limit is the real cause; a later, vaguer wording of the same
-    // failure (the result event) must not downgrade the 429 to a 500.
+    // A generic CLI exit must not hide the reason to retry or compact.
+    const previous = errorText && classifyClaudeFailure(errorText);
+    const kind = classifyClaudeFailure(text);
     if (
-      !errorText ||
-      classifyClaudeFailure(errorText) !== "rate_limit" ||
-      classifyClaudeFailure(text) === "rate_limit"
+      (previous !== "rate_limit" && previous !== "context_overflow") ||
+      kind === "rate_limit" || kind === "context_overflow"
     ) {
       errorText = text;
     }
@@ -2550,10 +2562,11 @@ async function collectTurnResponse(
     errorText &&
     (!sawContent || failureKind === "rate_limit" || failureKind === "context_overflow")
   ) {
-    // The refusal is the real cause; the failure after it only says the
-    // turn produced nothing.
+    // A refusal explains an empty turn, but cannot mask a limit or overflow.
     return failureResponse(
-      mapState.refusalText ?? errorText,
+      failureKind === "rate_limit" || failureKind === "context_overflow"
+        ? errorText
+        : (mapState.refusalText ?? errorText),
       bridge.conversationKey,
       bridge.metaKind,
       bridge.configDir,
@@ -2896,11 +2909,13 @@ function streamOpenAIResponse(
       let resultUsage: OpenAIUsage | null = null;
       let lastErrorNorm: string | null = null;
       let overflowed = false;
+      let rateLimited = false;
       const sendError = (text: string) => {
         const norm = normalizeClaudeErrorText(text);
-        if (!norm || norm === lastErrorNorm || overflowed) return;
+        if (!norm || norm === lastErrorNorm || overflowed || rateLimited) return;
         lastErrorNorm = norm;
-        if (classifyClaudeFailure(text) === "context_overflow") {
+        const kind = classifyClaudeFailure(text);
+        if (kind === "context_overflow") {
           // OpenCode reads this as a context overflow. With nothing answered
           // yet (a turn continuing after a tool call) it compacts the chat
           // and sends the step again; after partial output it ends the step
@@ -2915,7 +2930,8 @@ function streamOpenAIResponse(
           });
           return;
         }
-        if (classifyClaudeFailure(text) === "rate_limit") {
+        if (kind === "rate_limit") {
+          rateLimited = true;
           // The HTTP head is already committed after earlier agent output, so
           // a late 429 is impossible. Send an OpenAI-compatible stream error.
           // Its JSON-string message is understood by OpenCode's stream-error
@@ -3076,7 +3092,7 @@ function streamOpenAIResponse(
       const usage = resolveTurnUsage(usageTracker.total(), resultUsage);
       if (!streamClosed) {
         // The error ended this response: a finish_reason would call it a success.
-        if (!overflowed) {
+        if (!overflowed && !rateLimited) {
           send({
             id: completionId,
             object: "chat.completion.chunk",

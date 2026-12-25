@@ -54882,9 +54882,10 @@ async function loadClaudeAgentSdk() {
   }
   return sdkModulePromise;
 }
-var forkQueue;
 function forkClaudeSession(sessionId, upToMessageId, configDir) {
-  const fork = (forkQueue ?? Promise.resolve()).then(async () => {
+  const key = Symbol.for("opencode-claude.forkQueue");
+  const runtime = globalThis;
+  const fork = (runtime[key] ?? Promise.resolve()).then(async () => {
     const sdk = await loadClaudeAgentSdk();
     const previous = process.env.CLAUDE_CONFIG_DIR;
     try {
@@ -54903,7 +54904,7 @@ function forkClaudeSession(sessionId, upToMessageId, configDir) {
         process.env.CLAUDE_CONFIG_DIR = previous;
     }
   });
-  forkQueue = fork.then(() => {}, () => {});
+  runtime[key] = fork.then(() => {}, () => {});
   return fork;
 }
 async function probeClaudeAgentSdk() {
@@ -56315,6 +56316,9 @@ function extractTextContent(content) {
 `);
 }
 var SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+function userHistoryText(content) {
+  return stripSystemUpdates(extractTextContent(content)).replace(SYSTEM_REMINDER_BLOCK, " ").replace(/\s+/g, " ").trim();
+}
 function userHistoryFingerprints(messages) {
   return fingerprintedUserMessages(messages).map((entry) => entry.print);
 }
@@ -56328,7 +56332,7 @@ function fingerprintedUserMessages(messages) {
     const msg = messages[i];
     if (msg?.role !== "user" || isSyntheticToolMediaAt(messages, i))
       continue;
-    const text = extractTextContent(msg.content).replace(SYSTEM_REMINDER_BLOCK, " ").replace(/\s+/g, " ").trim();
+    const text = userHistoryText(msg.content);
     const identity = text || (contentHasAttachments(msg.content) ? "\x00attachments" : "");
     if (!identity)
       continue;
@@ -57434,7 +57438,7 @@ function maybeRateLimitNote(state, fresh) {
 }
 
 // plugin/src/failure.ts
-var AUTH_FAILURE_PATTERN = /invalid_grant|refresh token (not found|invalid|expired)|invalid[_ -]?api[_ -]?key|authentication_error|authentication failed|unauthorized|not logged in|not authenticated|please (run )?\/?login|oauth token (is )?(expired|invalid|revoked)|access token (is )?(expired|invalid|revoked)|credentials (are )?(expired|invalid|revoked)|token (has )?expired|\b401\b/i;
+var AUTH_FAILURE_PATTERN = /invalid_grant|refresh token (not found|invalid|expired)|invalid[_ -]?api[_ -]?key|authentication_error|authentication failed|unauthorized|not logged in|not authenticated|please (run )?\/?login|oauth token (is )?(expired|invalid|revoked)|access token (is )?(expired|invalid|revoked)|credentials (are )?(expired|invalid|revoked)|token (has )?expired|(?:api error:\s*|http\s+|status(?:\s+code)?[:\s]+)401\b/i;
 var CONTEXT_OVERFLOW_PATTERN = /prompt is too long|exceeds the context window|context[_ ]length[_ ]exceeded|exceeds (?:the )?(?:model'?s )?maximum context length|input is too long for requested model|model_context_window_exceeded|reached its context window limit/i;
 var BILLING_FAILURE_PATTERN = /draw from extra usage|extra usage (?:is )?(?:not enabled|disabled|required|exhausted|limit)|out of extra usage|credit balance is too low/i;
 var IMAGE_FAILURE_PATTERN = /could not process image|\bimage\b[^\n]*?\b(?:exceeds?|too large|could not be processed|is not valid|invalid|unsupported|not supported|dimensions)\b/i;
@@ -57447,14 +57451,14 @@ function classifyClaudeFailure(text) {
     return "refusal";
   if (OVERLOADED_PATTERN.test(text))
     return "overloaded";
+  if (CONTEXT_OVERFLOW_PATTERN.test(text))
+    return "context_overflow";
   if (isClaudeRateLimitText(text))
     return "rate_limit";
   if (AUTH_FAILURE_PATTERN.test(text))
     return "auth";
   if (BILLING_FAILURE_PATTERN.test(text))
     return "billing";
-  if (CONTEXT_OVERFLOW_PATTERN.test(text))
-    return "context_overflow";
   if (IMAGE_FAILURE_PATTERN.test(text))
     return "image";
   return "unknown";
@@ -57614,37 +57618,33 @@ import {
   closeSync as closeSync3,
   existsSync as existsSync6,
   fstatSync,
-  mkdirSync as mkdirSync7,
   openSync as openSync3,
-  readFileSync as readFileSync7,
   readSync as readSync2,
-  readdirSync as readdirSync2,
-  writeFileSync as writeFileSync4
+  readdirSync as readdirSync2
 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { dirname as dirname9, join as join10 } from "node:path";
+import { join as join10 } from "node:path";
 var MAX_TURN_BOUNDARIES = 100;
 function storePath2() {
   const xdg = process.env.XDG_DATA_HOME;
   const base = xdg ? xdg : join10(homedir9(), ".local", "share");
   return join10(base, "opencode-claude", "sessions.json");
 }
-function readStore() {
-  const path = storePath2();
-  if (!existsSync6(path))
+function loadStore(path) {
+  const parsed = readJsonFile(path);
+  if (parsed === undefined)
     return {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid Claude session store");
+  }
+  return parsed;
+}
+function readStore() {
   try {
-    const parsed = JSON.parse(readFileSync7(path, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return loadStore(storePath2());
   } catch {
     return {};
   }
-}
-function writeStore(store) {
-  const path = storePath2();
-  mkdirSync7(dirname9(path), { recursive: true });
-  writeFileSync4(path, JSON.stringify(store, null, 2) + `
-`, "utf8");
 }
 function getForeignSessionId(conversationKey) {
   const entry = readStore()[conversationKey];
@@ -57653,74 +57653,79 @@ function getForeignSessionId(conversationKey) {
 function getSessionLeafUuid(conversationKey) {
   return readStore()[conversationKey]?.leafUuid;
 }
-var written = new Map;
-var pendingTurns = new Map;
+var STORE_STATE = Symbol.for("opencode-claude.sessionStoreState");
+var { written, pendingTurns } = globalThis[STORE_STATE] ??= {
+  written: new Map,
+  pendingTurns: new Map
+};
 function sameBinding(a, b) {
   return !!a && a.foreignSessionId === b.foreignSessionId && a.leafUuid === b.leafUuid && a.modelId === b.modelId && a.cwd === b.cwd && JSON.stringify(a.turns ?? []) === JSON.stringify(b.turns ?? []);
 }
 function sameBoundary(a, b) {
   return !!a && a.count === b.count && a.hash === b.hash;
 }
-function save(store, binding) {
-  written.set(binding.conversationKey, binding);
-  store[binding.conversationKey] = { ...binding, updatedAt: Date.now() };
-  writeStore(store);
+function updateBinding(conversationKey, update) {
+  const path = storePath2();
+  withLock(`${path}.lock`, () => {
+    const store = loadStore(path);
+    const previous = store[conversationKey];
+    const next = update(previous);
+    if (!next)
+      return;
+    if (!sameBinding(previous, next)) {
+      store[conversationKey] = { ...next, updatedAt: Date.now() };
+      writeJsonAtomic(path, store);
+    }
+    written.set(`${path}\x00${conversationKey}`, next);
+    pendingTurns.delete(conversationKey);
+  });
 }
 function setForeignSessionId(conversationKey, foreignSessionId, meta) {
-  const cached = written.get(conversationKey);
+  const cached = written.get(`${storePath2()}\x00${conversationKey}`);
   if (cached && !pendingTurns.has(conversationKey) && cached.foreignSessionId === foreignSessionId && cached.modelId === meta?.modelId && cached.cwd === meta?.cwd && (meta?.leafUuid === undefined || meta.leafUuid === cached.leafUuid)) {
     return;
   }
-  const store = readStore();
-  const previous = store[conversationKey];
-  const sameSession = previous?.foreignSessionId === foreignSessionId;
-  const leafUuid = meta?.leafUuid ?? (sameSession ? previous?.leafUuid : undefined);
-  let turns = (previous?.turns ?? []).map((turn) => turn.sessionId || sameSession || !previous ? { ...turn } : { ...turn, sessionId: previous.foreignSessionId });
-  for (const pending of pendingTurns.get(conversationKey) ?? []) {
-    if (!sameBoundary(turns.at(-1), pending))
-      turns.push({ ...pending });
-  }
-  pendingTurns.delete(conversationKey);
-  if (turns.length > 0 && leafUuid) {
-    turns[turns.length - 1] = { ...turns.at(-1), leafUuid, sessionId: foreignSessionId };
-  }
-  turns = turns.slice(-MAX_TURN_BOUNDARIES);
-  const next = {
-    conversationKey,
-    foreignSessionId,
-    modelId: meta?.modelId,
-    cwd: meta?.cwd,
-    leafUuid,
-    ...turns.length > 0 ? { turns } : {}
-  };
-  if (sameBinding(previous, next)) {
-    written.set(conversationKey, next);
-    return;
-  }
-  save(store, next);
+  updateBinding(conversationKey, (previous) => {
+    const sameSession = previous?.foreignSessionId === foreignSessionId;
+    const leafUuid = meta?.leafUuid ?? (sameSession ? previous?.leafUuid : undefined);
+    let turns = (previous?.turns ?? []).map((turn) => turn.sessionId || sameSession || !previous ? { ...turn } : { ...turn, sessionId: previous.foreignSessionId });
+    for (const pending of pendingTurns.get(conversationKey) ?? []) {
+      if (!sameBoundary(turns.at(-1), pending))
+        turns.push({ ...pending });
+    }
+    if (turns.length > 0 && leafUuid) {
+      turns[turns.length - 1] = { ...turns.at(-1), leafUuid, sessionId: foreignSessionId };
+    }
+    turns = turns.slice(-MAX_TURN_BOUNDARIES);
+    return {
+      conversationKey,
+      foreignSessionId,
+      modelId: meta?.modelId,
+      cwd: meta?.cwd,
+      leafUuid,
+      ...turns.length > 0 ? { turns } : {}
+    };
+  });
 }
 function getSessionTurns(conversationKey) {
   return readStore()[conversationKey]?.turns ?? [];
 }
 function recordTurnStart(conversationKey, boundary, before) {
-  const store = readStore();
-  const binding = store[conversationKey];
-  const turns = [...binding?.turns ?? []];
-  if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
-    turns.push(atLeaf(before, binding));
-  }
-  if (!sameBoundary(turns.at(-1), boundary)) {
-    turns.push(atLeaf(boundary, binding));
-  }
-  if (!binding) {
-    pendingTurns.set(conversationKey, turns);
-    return;
-  }
-  pendingTurns.delete(conversationKey);
-  if (turns.length === (binding.turns ?? []).length)
-    return;
-  const { updatedAt: _updatedAt, ...stored } = binding;
-  save(store, { ...stored, turns: turns.slice(-MAX_TURN_BOUNDARIES) });
+  updateBinding(conversationKey, (binding) => {
+    const turns = [...binding?.turns ?? []];
+    if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
+      turns.push(atLeaf(before, binding));
+    }
+    if (!sameBoundary(turns.at(-1), boundary)) {
+      turns.push(atLeaf(boundary, binding));
+    }
+    if (!binding) {
+      pendingTurns.set(conversationKey, turns);
+      return;
+    }
+    const { updatedAt: _updatedAt, ...stored } = binding;
+    return { ...stored, turns: turns.slice(-MAX_TURN_BOUNDARIES) };
+  });
 }
 function atLeaf(boundary, binding) {
   return {
@@ -57731,16 +57736,16 @@ function atLeaf(boundary, binding) {
   };
 }
 function rewindSessionTurns(conversationKey, index) {
-  const store = readStore();
-  const binding = store[conversationKey];
-  const target = binding?.turns?.[index];
-  if (!binding || !target)
-    return;
-  const { updatedAt: _updatedAt, ...stored } = binding;
-  save(store, {
-    ...stored,
-    leafUuid: !target.sessionId || target.sessionId === binding.foreignSessionId ? target.leafUuid : undefined,
-    turns: binding.turns.slice(0, index + 1)
+  updateBinding(conversationKey, (binding) => {
+    const target = binding?.turns?.[index];
+    if (!binding || !target)
+      return;
+    const { updatedAt: _updatedAt, ...stored } = binding;
+    return {
+      ...stored,
+      leafUuid: !target.sessionId || target.sessionId === binding.foreignSessionId ? target.leafUuid : undefined,
+      turns: binding.turns.slice(0, index + 1)
+    };
   });
 }
 function matchTurnHistory(turns, prints) {
@@ -57896,12 +57901,16 @@ function chainEntryUuid(line) {
   }
 }
 function clearForeignSessionId(conversationKey) {
-  written.delete(conversationKey);
-  const store = readStore();
-  if (!(conversationKey in store))
-    return;
-  delete store[conversationKey];
-  writeStore(store);
+  const path = storePath2();
+  withLock(`${path}.lock`, () => {
+    pendingTurns.delete(conversationKey);
+    written.delete(`${path}\x00${conversationKey}`);
+    const store = loadStore(path);
+    if (!(conversationKey in store))
+      return;
+    delete store[conversationKey];
+    writeJsonAtomic(path, store);
+  });
 }
 function conversationKeyFromMessages(messages) {
   const firstUser = messages.find((m) => m.role === "user");
@@ -57932,7 +57941,7 @@ function findClaudeSessionFile(foreignSessionId, configDir) {
 }
 
 // plugin/src/compaction-signal.ts
-import { mkdirSync as mkdirSync8, readFileSync as readFileSync8, renameSync as renameSync4, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
 import { join as join11, resolve as resolve4 } from "node:path";
 function compactionSignalDir() {
@@ -57948,7 +57957,7 @@ function compactionSignalFile(sessionID) {
 var written2 = new Set;
 function alreadyInFile(file, key) {
   try {
-    const last = JSON.parse(readFileSync8(file, "utf8"));
+    const last = JSON.parse(readFileSync7(file, "utf8"));
     return `${last?.sdkSessionId} ${last?.uuid}` === key;
   } catch {
     return false;
@@ -57978,9 +57987,9 @@ function recordCompactionSignal(event, chat) {
         ...typeof meta.post_tokens === "number" ? { postTokens: meta.post_tokens } : {},
         timestamp: new Date().toISOString()
       };
-      mkdirSync8(compactionSignalDir(), { recursive: true, mode: 448 });
+      mkdirSync7(compactionSignalDir(), { recursive: true, mode: 448 });
       temp = `${file}.${process.pid}.tmp`;
-      writeFileSync5(temp, `${JSON.stringify(signal)}
+      writeFileSync4(temp, `${JSON.stringify(signal)}
 `, { mode: 384 });
       renameSync4(temp, file);
     }
@@ -58048,7 +58057,8 @@ function serveWithNode(options) {
       }
       const reader = response.body.getReader();
       nodeRes.on("close", () => {
-        reader.cancel().catch(() => {});
+        if (!nodeRes.writableFinished)
+          reader.cancel().catch(() => {});
       });
       for (;; ) {
         const { done, value } = await reader.read();
@@ -58216,8 +58226,8 @@ function installPoolStateBridge(dataDir = poolDataDir()) {
 }
 
 // plugin/src/migrate.ts
-import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync9, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
-import { dirname as dirname10, join as join12, relative as relative2, resolve as resolve5 } from "node:path";
+import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync8, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
+import { dirname as dirname9, join as join12, relative as relative2, resolve as resolve5 } from "node:path";
 
 // shared/router.ts
 var FULL_PERCENT = 100;
@@ -58385,25 +58395,25 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
   if (enabled.length === 0)
     return badAccount("pool");
   const sessionKey = req.headers.get(SESSION_HEADER) ?? undefined;
-  const parked = sessionKey ? findBridgeByConversation(sessionKey) : undefined;
+  const kind = req.headers.get(KIND_HEADER);
+  const primary = !kind || kind === "primary";
+  const parked = primary && sessionKey ? findBridgeByConversation(sessionKey) : undefined;
   if (parked) {
     touch(dataDir, sessionKey, Date.now());
     return trackActivity(await handle(withAccountDir(req, parked.configDir ?? defaultConfigDir()), body), dataDir, sessionKey);
   }
-  const kind = req.headers.get(KIND_HEADER);
-  const primary = !kind || kind === "primary";
   const tried = new Set;
-  let previous;
-  {
-    const bound = sessionKey ? readState2(dataDir).conversations[sessionKey]?.accountId : undefined;
-    previous = bound ? enabled.find((a) => a.id === bound) : undefined;
-  }
-  if (!primary) {
-    const st = previous ? readState2(dataDir).accounts[previous.id] : undefined;
-    if (previous && !st?.needsLogin && !((st?.limitedUntil ?? 0) > Date.now())) {
-      touch(dataDir, sessionKey, Date.now());
-      return trackActivity(await handle(withAccountDir(req, previous.configDir), body), dataDir, sessionKey);
-    }
+  const initial = readState2(dataDir);
+  const bound = sessionKey ? initial.conversations[sessionKey]?.accountId : undefined;
+  let boundAccount = bound ? file.accounts.find((a) => a.id === bound) : undefined;
+  const previous = bound ? enabled.find((a) => a.id === bound) : undefined;
+  if (!primary && previous && isAvailable(previous, initial.accounts[previous.id], Date.now())) {
+    const res = await handle(withAccountDir(req, previous.configDir), body);
+    const limit = await limitFromResponse(res);
+    if (!limit)
+      return res;
+    updateState((s) => markLimited(s, previous.id, limit.until), dataDir);
+    tried.add(previous.id);
   }
   if (usageFreshener) {
     try {
@@ -58420,14 +58430,14 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
       return exhausted(enabled, state);
     }
     const account = choice.account;
-    if (sessionKey && primary) {
-      if (previous && previous.id !== account.id && migrationHook) {
-        try {
-          migrationHook(sessionKey, previous.configDir, account.configDir);
-        } catch (err) {
-          log.warn("[claude-pool] transcript migration failed; history will be replayed", err instanceof Error ? err.message : err);
-        }
+    if (sessionKey && (primary || kind === "compaction") && boundAccount && boundAccount.id !== account.id && migrationHook) {
+      try {
+        migrationHook(sessionKey, boundAccount.configDir, account.configDir);
+      } catch (err) {
+        log.warn("[claude-pool] transcript migration failed; history will be replayed", err instanceof Error ? err.message : err);
       }
+    }
+    if (sessionKey && primary) {
       const binding = state.conversations[sessionKey];
       if (!binding || binding.accountId !== account.id || now - binding.at > BINDING_REFRESH_MS) {
         updateState((s) => bindConversation(s, sessionKey, account.id, now), dataDir);
@@ -58442,7 +58452,8 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
     log.info("[claude-pool] account hit its limit; trying the next one", { account: account.id });
     updateState((s) => markLimited(s, account.id, limit.until), dataDir);
     tried.add(account.id);
-    previous = account;
+    if (primary)
+      boundAccount = account;
   }
   return exhausted(enabled, readState2(dataDir));
 }
@@ -58466,7 +58477,7 @@ function migrateTranscript(sessionId, fromDir, toDir) {
       return false;
     const dest = join12(toDir, "projects", rel);
     if (!(existsSync7(dest) && statSync3(dest).mtimeMs >= statSync3(src).mtimeMs)) {
-      mkdirSync9(dirname10(dest), { recursive: true });
+      mkdirSync8(dirname9(dest), { recursive: true });
       const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
       try {
         cpSync(src, tmp, { preserveTimestamps: true });
@@ -58476,9 +58487,18 @@ function migrateTranscript(sessionId, fromDir, toDir) {
         throw error;
       }
     }
-    const sidecar = join12(dirname10(src), sessionId);
+    const sidecar = join12(dirname9(src), sessionId);
     if (existsSync7(sidecar)) {
-      cpSync(sidecar, join12(dirname10(dest), sessionId), { recursive: true, force: false, errorOnExist: false });
+      cpSync(sidecar, join12(dirname9(dest), sessionId), {
+        recursive: true,
+        preserveTimestamps: true,
+        filter(source, target) {
+          if (!existsSync7(target))
+            return true;
+          const stat = statSync3(source);
+          return stat.isDirectory() || stat.mtimeMs > statSync3(target).mtimeMs;
+        }
+      });
     }
     return true;
   } catch (error) {
@@ -58488,17 +58508,19 @@ function migrateTranscript(sessionId, fromDir, toDir) {
 }
 function installTranscriptMigration() {
   setMigrationHook((sessionKey, fromDir, toDir) => {
-    const sid = getForeignSessionId(sessionKey);
-    if (!sid)
-      return;
-    const moved = migrateTranscript(sid, fromDir, toDir);
-    log.info("[claude-pool] moved the Claude session to the new account", { sessionKey, moved });
+    const ids = new Set([getForeignSessionId(sessionKey), ...getSessionTurns(sessionKey).map((t) => t.sessionId)]);
+    for (const sid of ids) {
+      if (!sid)
+        continue;
+      const moved = migrateTranscript(sid, fromDir, toDir);
+      log.info("[claude-pool] moved the Claude session to the new account", { sessionKey, moved });
+    }
   });
 }
 
 // shared/creds.ts
 import { execFile } from "node:child_process";
-import { readFileSync as readFileSync9 } from "node:fs";
+import { readFileSync as readFileSync8 } from "node:fs";
 import { homedir as homedir11 } from "node:os";
 import { join as join13 } from "node:path";
 var defaultExec = (file, args) => new Promise((resolve, reject) => {
@@ -58523,7 +58545,7 @@ async function readCredentialDetailed(configDir, deps = {}) {
   const platform = deps.platform ?? process.platform;
   const home = deps.home ?? homedir11();
   const exec = deps.exec ?? defaultExec;
-  const readFile = deps.readFile ?? ((p) => readFileSync9(p, "utf8"));
+  const readFile = deps.readFile ?? ((p) => readFileSync8(p, "utf8"));
   const dir = platform === "win32" ? configDir : normalizeDir(configDir, home);
   let message;
   if (platform === "darwin") {
@@ -59260,7 +59282,8 @@ var META_REQUEST_MODEL = "claude-haiku-4-5";
 function excludeDynamicSections() {
   return (process.env.OPENCODE_CLAUDE_DYNAMIC_SECTIONS ?? "").trim().toLowerCase() !== "keep";
 }
-var chatTurnProfiles = new Map;
+var CHAT_PROFILES = Symbol.for("opencode-claude.chatTurnProfiles");
+var chatTurnProfiles = globalThis[CHAT_PROFILES] ??= new Map;
 var MAX_CHAT_TURN_PROFILES = 64;
 function summaryHistoryMaxChars(model) {
   return (/\[1m\]$/i.test(model) ? 1e6 : 200000) * 3;
@@ -59511,8 +59534,12 @@ async function handleChatCompletions(req, body) {
     let steering = [];
     try {
       if (steerAsInput) {
-        for (const m of freshSteering) {
+        for (const [i, m] of freshSteering.entries()) {
           const prompt = Array.isArray(m.prompt) ? await downscaleAnthropicBlocksAsync(m.prompt) : m.prompt;
+          if (existing.input.ended()) {
+            steering = await downscaleMcpContentAsync(freshSteering.slice(i).flatMap((s) => s.blocks));
+            break;
+          }
           await existing.input.push(prompt);
         }
       } else if (steeringToolId !== undefined) {
@@ -59520,10 +59547,11 @@ async function handleChatCompletions(req, body) {
       }
       for (const entry of claimed) {
         const result = await downscaleMcpContentAsync(entry.rawResult);
-        entry.tool.resolve(entry.toolId === steeringToolId && !steerAsInput ? withSteering(result, steering) : result);
+        entry.tool.resolve(entry.toolId === steeringToolId ? withSteering(result, steering) : result);
       }
       if (steeringToolId) {
-        if (!existing.metaKind) {
+        const userSteered = freshSteering.some((m) => m.blocks.some((b) => b.type !== "text") || userHistoryText(m.blocks));
+        if (!existing.metaKind && userSteered) {
           const prints = userHistoryFingerprints(messages);
           if (prints.length > 0) {
             recordTurnStart(existing.conversationKey, { count: prints.length, hash: prints.at(-1) });
@@ -59710,7 +59738,7 @@ async function startNewTurn(input) {
       }
     }, { status: 401 });
   }
-  const gateKey = `${conversationKey}:${messages.length}`;
+  const gateKey = `${configDir ?? ""}:${conversationKey}:${messages.length}`;
   const gate = rateLimitGate(Date.now(), configDir);
   const alreadyTried = gateChecked.has(gateKey);
   rememberGateCheck(gateKey);
@@ -60426,7 +60454,9 @@ async function collectTurnResponse(events, model, bridge, options) {
     if (!norm || norm === lastErrorNorm)
       return;
     lastErrorNorm = norm;
-    if (!errorText || classifyClaudeFailure(errorText) !== "rate_limit" || classifyClaudeFailure(text) === "rate_limit") {
+    const previous = errorText && classifyClaudeFailure(errorText);
+    const kind = classifyClaudeFailure(text);
+    if (previous !== "rate_limit" && previous !== "context_overflow" || kind === "rate_limit" || kind === "context_overflow") {
       errorText = text;
     }
     content += `
@@ -60468,7 +60498,7 @@ async function collectTurnResponse(events, model, bridge, options) {
   const usage = resolveTurnUsage(usageTracker.total(), resultUsage);
   const failureKind = errorText ? classifyClaudeFailure(errorText) : null;
   if (errorText && (!sawContent || failureKind === "rate_limit" || failureKind === "context_overflow")) {
-    return failureResponse(mapState.refusalText ?? errorText, bridge.conversationKey, bridge.metaKind, bridge.configDir);
+    return failureResponse(failureKind === "rate_limit" || failureKind === "context_overflow" ? errorText : mapState.refusalText ?? errorText, bridge.conversationKey, bridge.metaKind, bridge.configDir);
   }
   const finishReason = toolCalls.length ? "tool_calls" : errorText ? "stop" : finishReasonFor(mapState.stopReason);
   if (finishReason === "content_filter" && !suppressReasoning) {
@@ -60707,12 +60737,14 @@ function streamOpenAIResponse(events, model, bridge, options) {
         let resultUsage = null;
         let lastErrorNorm = null;
         let overflowed = false;
+        let rateLimited = false;
         const sendError = (text) => {
           const norm = normalizeClaudeErrorText(text);
-          if (!norm || norm === lastErrorNorm || overflowed)
+          if (!norm || norm === lastErrorNorm || overflowed || rateLimited)
             return;
           lastErrorNorm = norm;
-          if (classifyClaudeFailure(text) === "context_overflow") {
+          const kind = classifyClaudeFailure(text);
+          if (kind === "context_overflow") {
             overflowed = true;
             send({
               error: {
@@ -60723,7 +60755,8 @@ function streamOpenAIResponse(events, model, bridge, options) {
             });
             return;
           }
-          if (classifyClaudeFailure(text) === "rate_limit") {
+          if (kind === "rate_limit") {
+            rateLimited = true;
             send({
               error: {
                 message: JSON.stringify({
@@ -60871,7 +60904,7 @@ function streamOpenAIResponse(events, model, bridge, options) {
         }
         const usage = resolveTurnUsage(usageTracker.total(), resultUsage);
         if (!streamClosed) {
-          if (!overflowed) {
+          if (!overflowed && !rateLimited) {
             send({
               id: completionId,
               object: "chat.completion.chunk",

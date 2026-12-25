@@ -9,10 +9,10 @@
  *
  * Run: bun test/plugin-reload-regression.ts
  */
-import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, bashTool, callTool, interruptibleTurn, sleep, textDelta } from "./helpers.ts";
+import { assert, bashTool, callTool, interruptibleTurn, mockHandle, sleep, textDelta } from "./helpers.ts";
 
 const repo = join(import.meta.dir, "..");
 
@@ -31,6 +31,7 @@ async function loadCopy(root: string, name: string) {
 async function main() {
   const tmp = mkdtempSync(join(tmpdir(), "opencode-claude-reload-"));
   process.env.XDG_DATA_HOME = tmp;
+  process.env.CLAUDE_CONFIG_DIR = tmp;
   process.env.OPENCODE_CLAUDE_STOP_GRACE_MS = "50";
   process.env.OPENCODE_CLAUDE_RELOAD_GRACE_MS = "300";
   process.env.OPENCODE_CLAUDE_RATE_LIMIT_STORE = join(tmp, "rate-limit.json");
@@ -39,6 +40,14 @@ async function main() {
     const oldCopy = await loadCopy(tmp, "old");
     const newCopy = await loadCopy(tmp, "new");
     assert.notEqual(oldCopy, newCopy, "two module copies");
+    const oldStore = await import(join(tmp, "old", "src", "session-store.ts"));
+    const newStore = await import(join(tmp, "new", "src", "session-store.ts"));
+    oldStore.recordTurnStart("pending", { count: 1, hash: "first" });
+    newStore.setForeignSessionId("pending", "session");
+    assert.equal(newStore.getSessionTurns("pending")[0]?.hash, "first", "pending boundary survives reload");
+    oldStore.clearForeignSessionId("pending");
+    newStore.setForeignSessionId("pending", "session");
+    assert.equal(oldStore.getForeignSessionId("pending"), "session", "clear invalidates both copies' caches");
 
     const post = (port: number, body: Record<string, unknown>) =>
       fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
@@ -48,7 +57,9 @@ async function main() {
       });
 
     const log: string[] = [];
+    let chatPrompt: unknown;
     oldCopy.setClaudeQueryStarter(async (params) => {
+      chatPrompt = params.systemPrompt;
       log.push("turn:spawn");
       return interruptibleTurn(log, "turn", async function* () {
         yield { type: "system", subtype: "init", session_id: "reload-sess" };
@@ -90,6 +101,26 @@ async function main() {
     assert.equal(resumed.choices[0].finish_reason, "stop");
     assert.match(resumed.choices[0].message.content, /done: finished/);
     assert.ok(!log.includes("new:spawn"), "resumed, not rebuilt");
+
+    // A summary started by the new copy still uses the old chat's prompt and tools.
+    mkdirSync(join(tmp, "projects", "p"), { recursive: true });
+    writeFileSync(join(tmp, "projects", "p", "reload-sess.jsonl"), "{}\n");
+    let summary: any;
+    newCopy.setClaudeQueryStarter(async (params) => {
+      summary = params;
+      return mockHandle((async function* () {
+        yield textDelta("## Objective\n- finished");
+        yield { type: "result", is_error: false, usage: {} };
+      })());
+    });
+    await (await post(newPort, { messages: [
+      ...messages, { role: "assistant", content: "finished" },
+      { role: "user", content: "Create a detailed summary for continuing this coding session." },
+    ] })).text();
+    assert.equal(summary.resume, "reload-sess");
+    assert.equal(summary.forkSession, true);
+    assert.ok(summary.mcpServers, "reuses the chat's tools");
+    assert.deepEqual(summary.systemPrompt, chatPrompt);
 
     // The last instance going away still stops what is left.
     oldCopy.setClaudeQueryStarter(async (params) => {
