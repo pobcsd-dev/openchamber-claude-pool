@@ -37,6 +37,7 @@ proxy.setClaudeQueryStarter(async (params: any) => {
     return mockHandle((async function* () {
       yield textDelta("partial answer");
       yield { type: "result", is_error: true, subtype: "error_during_execution", result: "You've hit your session limit · resets 11pm (UTC)" };
+      throw new Error("CLI exited with code 1");
     })());
   }
   return mockHandle((async function* () {
@@ -60,10 +61,18 @@ try {
   assert.match(text, /partial answer/);
   assert.match(text, /claude_session_limit/, "the retryable stream error is sent");
   assert.match(text, /session limit/);
+  assert.doesNotMatch(text, /CLI exited|\[claude-code error\]|"finish_reason":"stop"/);
+  assert.equal(text.match(/claude_session_limit/g)?.length, 1);
+  assert.ok(text.trimEnd().endsWith("data: [DONE]"));
   assert.deepEqual(seenDirs, [B_DIR]);
   assert.ok((readState(home).accounts.bbbbbb?.limitedUntil ?? 0) > Date.now(), "account marked limited from the error");
 
   // OpenCode retries the same session: the pool now picks the other account.
+  // Its local gate may be stale. C gets its own first attempt for the same message.
+  const { recordRateLimitErrorText, rateLimitGate } = await import("../src/rate-limit.ts");
+  recordRateLimitErrorText("You've hit your session limit", C_DIR);
+  updateState((s) => { s.accounts.cccccc.limitedUntil = null; }, home);
+  assert.ok(rateLimitGate(Date.now(), C_DIR).blocked);
   res = await send();
   assert.equal(res.status, 200);
   assert.match(await res.text(), /from c/);

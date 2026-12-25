@@ -6,15 +6,13 @@ import {
   closeSync,
   existsSync,
   fstatSync,
-  mkdirSync,
   openSync,
-  readFileSync,
   readSync,
   readdirSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { readJsonFile, withLock, writeJsonAtomic } from "../../shared/store-io.ts";
 import { claudeConfigDir } from "./config-dir.js";
 
 export type ClaudeSessionBinding = {
@@ -66,24 +64,22 @@ function storePath(): string {
   return join(base, "opencode-claude", "sessions.json");
 }
 
-function readStore(): Record<string, ClaudeSessionBinding> {
-  const path = storePath();
-  if (!existsSync(path)) return {};
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<
-      string,
-      ClaudeSessionBinding
-    >;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
+function loadStore(path: string): Record<string, ClaudeSessionBinding> {
+  const parsed = readJsonFile(path);
+  if (parsed === undefined) return {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid Claude session store");
   }
+  return parsed as Record<string, ClaudeSessionBinding>;
 }
 
-function writeStore(store: Record<string, ClaudeSessionBinding>): void {
-  const path = storePath();
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(store, null, 2) + "\n", "utf8");
+function readStore(): Record<string, ClaudeSessionBinding> {
+  try {
+    return loadStore(storePath());
+  } catch {
+    // Lookups can miss, but a writer must never replace an unreadable store.
+    return {};
+  }
 }
 
 export function getForeignSessionId(
@@ -97,20 +93,18 @@ export function getSessionLeafUuid(conversationKey: string): string | undefined 
   return readStore()[conversationKey]?.leafUuid;
 }
 
-/**
- * What this process last wrote per conversation. Every streamed event of a
- * turn reports the session id, and most carry no new leaf: comparing with
- * this skips the read-modify-write of sessions.json for them.
- */
-const written = new Map<string, Omit<ClaudeSessionBinding, "updatedAt">>();
-
-/**
- * Boundary of a turn that started without a binding (first turn, history
- * transferred after a revert). It joins the binding the turn creates.
- */
-const pendingTurns = new Map<string, TurnBoundary[]>();
-
 type StoredBinding = Omit<ClaudeSessionBinding, "updatedAt">;
+type SessionStoreState = {
+  /** Skip repeated session ids on streamed events with no new leaf. */
+  written: Map<string, StoredBinding>;
+  /** A first turn's boundary waits for the binding it creates. */
+  pendingTurns: Map<string, TurnBoundary[]>;
+};
+
+const STORE_STATE = Symbol.for("opencode-claude.sessionStoreState");
+const { written, pendingTurns } = ((globalThis as Record<symbol, unknown>)[STORE_STATE] ??= {
+  written: new Map(), pendingTurns: new Map(),
+}) as SessionStoreState;
 
 function sameBinding(a: StoredBinding | undefined, b: StoredBinding): boolean {
   return (
@@ -127,13 +121,23 @@ function sameBoundary(a: BoundaryKey | undefined, b: BoundaryKey): boolean {
   return !!a && a.count === b.count && a.hash === b.hash;
 }
 
-function save(
-  store: Record<string, ClaudeSessionBinding>,
-  binding: StoredBinding,
+function updateBinding(
+  conversationKey: string,
+  update: (previous: ClaudeSessionBinding | undefined) => StoredBinding | undefined,
 ): void {
-  written.set(binding.conversationKey, binding);
-  store[binding.conversationKey] = { ...binding, updatedAt: Date.now() };
-  writeStore(store);
+  const path = storePath();
+  withLock(`${path}.lock`, () => {
+    const store = loadStore(path);
+    const previous = store[conversationKey];
+    const next = update(previous);
+    if (!next) return;
+    if (!sameBinding(previous, next)) {
+      store[conversationKey] = { ...next, updatedAt: Date.now() };
+      writeJsonAtomic(path, store);
+    }
+    written.set(`${path}\0${conversationKey}`, next);
+    pendingTurns.delete(conversationKey);
+  });
 }
 
 export function setForeignSessionId(
@@ -141,7 +145,7 @@ export function setForeignSessionId(
   foreignSessionId: string,
   meta?: { modelId?: string; cwd?: string; leafUuid?: string },
 ): void {
-  const cached = written.get(conversationKey);
+  const cached = written.get(`${storePath()}\0${conversationKey}`);
   if (
     cached &&
     !pendingTurns.has(conversationKey) &&
@@ -152,40 +156,34 @@ export function setForeignSessionId(
   ) {
     return;
   }
-  const store = readStore();
-  const previous = store[conversationKey];
-  const sameSession = previous?.foreignSessionId === foreignSessionId;
-  // A new session id starts a new chain; the old leaf means nothing there.
-  const leafUuid = meta?.leafUuid ?? (sameSession ? previous?.leafUuid : undefined);
-  // The old boundaries stay, pointing into the session they were recorded
-  // in. Ones stored without a session id were recorded against the
-  // previous binding's session (a rewind checks the leaf is still there).
-  let turns: TurnBoundary[] = (previous?.turns ?? []).map((turn) =>
-    turn.sessionId || sameSession || !previous
-      ? { ...turn }
-      : { ...turn, sessionId: previous.foreignSessionId },
-  );
-  for (const pending of pendingTurns.get(conversationKey) ?? []) {
-    if (!sameBoundary(turns.at(-1), pending)) turns.push({ ...pending });
-  }
-  pendingTurns.delete(conversationKey);
-  if (turns.length > 0 && leafUuid) {
-    turns[turns.length - 1] = { ...turns.at(-1)!, leafUuid, sessionId: foreignSessionId };
-  }
-  turns = turns.slice(-MAX_TURN_BOUNDARIES);
-  const next: StoredBinding = {
-    conversationKey,
-    foreignSessionId,
-    modelId: meta?.modelId,
-    cwd: meta?.cwd,
-    leafUuid,
-    ...(turns.length > 0 ? { turns } : {}),
-  };
-  if (sameBinding(previous, next)) {
-    written.set(conversationKey, next);
-    return;
-  }
-  save(store, next);
+  updateBinding(conversationKey, (previous) => {
+    const sameSession = previous?.foreignSessionId === foreignSessionId;
+    // A new session id starts a new chain; the old leaf means nothing there.
+    const leafUuid = meta?.leafUuid ?? (sameSession ? previous?.leafUuid : undefined);
+    // The old boundaries stay, pointing into the session they were recorded
+    // in. Ones stored without a session id were recorded against the
+    // previous binding's session (a rewind checks the leaf is still there).
+    let turns: TurnBoundary[] = (previous?.turns ?? []).map((turn) =>
+      turn.sessionId || sameSession || !previous
+        ? { ...turn }
+        : { ...turn, sessionId: previous.foreignSessionId },
+    );
+    for (const pending of pendingTurns.get(conversationKey) ?? []) {
+      if (!sameBoundary(turns.at(-1), pending)) turns.push({ ...pending });
+    }
+    if (turns.length > 0 && leafUuid) {
+      turns[turns.length - 1] = { ...turns.at(-1)!, leafUuid, sessionId: foreignSessionId };
+    }
+    turns = turns.slice(-MAX_TURN_BOUNDARIES);
+    return {
+      conversationKey,
+      foreignSessionId,
+      modelId: meta?.modelId,
+      cwd: meta?.cwd,
+      leafUuid,
+      ...(turns.length > 0 ? { turns } : {}),
+    };
+  });
 }
 
 export function getSessionTurns(conversationKey: string): TurnBoundary[] {
@@ -207,23 +205,21 @@ export function recordTurnStart(
   boundary: BoundaryKey,
   before?: BoundaryKey,
 ): void {
-  const store = readStore();
-  const binding = store[conversationKey];
-  const turns = [...(binding?.turns ?? [])];
-  if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
-    turns.push(atLeaf(before, binding));
-  }
-  if (!sameBoundary(turns.at(-1), boundary)) {
-    turns.push(atLeaf(boundary, binding));
-  }
-  if (!binding) {
-    pendingTurns.set(conversationKey, turns);
-    return;
-  }
-  pendingTurns.delete(conversationKey);
-  if (turns.length === (binding.turns ?? []).length) return;
-  const { updatedAt: _updatedAt, ...stored } = binding;
-  save(store, { ...stored, turns: turns.slice(-MAX_TURN_BOUNDARIES) });
+  updateBinding(conversationKey, (binding) => {
+    const turns = [...(binding?.turns ?? [])];
+    if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
+      turns.push(atLeaf(before, binding));
+    }
+    if (!sameBoundary(turns.at(-1), boundary)) {
+      turns.push(atLeaf(boundary, binding));
+    }
+    if (!binding) {
+      pendingTurns.set(conversationKey, turns);
+      return;
+    }
+    const { updatedAt: _updatedAt, ...stored } = binding;
+    return { ...stored, turns: turns.slice(-MAX_TURN_BOUNDARIES) };
+  });
 }
 
 function atLeaf(boundary: BoundaryKey, binding: ClaudeSessionBinding | undefined): TurnBoundary {
@@ -240,20 +236,20 @@ function atLeaf(boundary: BoundaryKey, binding: ClaudeSessionBinding | undefined
  * from its leaf and forget the turns after it.
  */
 export function rewindSessionTurns(conversationKey: string, index: number): void {
-  const store = readStore();
-  const binding = store[conversationKey];
-  const target = binding?.turns?.[index];
-  if (!binding || !target) return;
-  const { updatedAt: _updatedAt, ...stored } = binding;
-  save(store, {
-    ...stored,
-    // A boundary in another session (before a fork) is no leaf of this
-    // one; the fork the caller makes from it brings its own.
-    leafUuid:
-      !target.sessionId || target.sessionId === binding.foreignSessionId
-        ? target.leafUuid
-        : undefined,
-    turns: binding.turns!.slice(0, index + 1),
+  updateBinding(conversationKey, (binding) => {
+    const target = binding?.turns?.[index];
+    if (!binding || !target) return;
+    const { updatedAt: _updatedAt, ...stored } = binding;
+    return {
+      ...stored,
+      // A boundary in another session (before a fork) is no leaf of this
+      // one; the fork the caller makes from it brings its own.
+      leafUuid:
+        !target.sessionId || target.sessionId === binding.foreignSessionId
+          ? target.leafUuid
+          : undefined,
+      turns: binding.turns!.slice(0, index + 1),
+    };
   });
 }
 
@@ -480,11 +476,15 @@ function chainEntryUuid(line: string): string | undefined {
 }
 
 export function clearForeignSessionId(conversationKey: string): void {
-  written.delete(conversationKey);
-  const store = readStore();
-  if (!(conversationKey in store)) return;
-  delete store[conversationKey];
-  writeStore(store);
+  const path = storePath();
+  withLock(`${path}.lock`, () => {
+    pendingTurns.delete(conversationKey);
+    written.delete(`${path}\0${conversationKey}`);
+    const store = loadStore(path);
+    if (!(conversationKey in store)) return;
+    delete store[conversationKey];
+    writeJsonAtomic(path, store);
+  });
 }
 
 /**

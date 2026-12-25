@@ -65,9 +65,12 @@ try {
   assert.ok(existsSync(file(otherDir, forkAmbient)));
 
   setPoolMode(true);
+  const reloaded = await import("../src/query.ts?reload");
+  assert.notEqual(reloaded.forkClaudeSession, forkClaudeSession);
+  await reloaded.loadClaudeAgentSdk();
   const [forkA, forkB] = await Promise.all([
     forkClaudeSession(a.sessionId, a.leaf, dirA),
-    forkClaudeSession(b.sessionId, b.leaf, dirB),
+    reloaded.forkClaudeSession(b.sessionId, b.leaf, dirB),
   ]);
   assert.ok(existsSync(file(dirA, forkA)));
   assert.ok(existsSync(file(dirB, forkB)));

@@ -64,10 +64,6 @@ export async function loadClaudeAgentSdk(): Promise<SdkModule> {
   return sdkModulePromise;
 }
 
-// Unlike query(), forkSession reads the process env in place. Only one fork
-// may override it at a time, including while the SDK is doing file I/O.
-let forkQueue: Promise<void> | undefined;
-
 /**
  * Copy a Claude session's chain up to `upToMessageId` into a new session
  * (fresh uuids, no side branches) and return the new id. A plain resume of
@@ -78,7 +74,11 @@ export function forkClaudeSession(
   upToMessageId: string,
   configDir?: string,
 ): Promise<string> {
-  const fork = (forkQueue ?? Promise.resolve()).then(async () => {
+  // forkSession reads the process env in place. Serialize overrides even
+  // across plugin reloads while the SDK is doing file I/O.
+  const key = Symbol.for("opencode-claude.forkQueue");
+  const runtime = globalThis as typeof globalThis & { [key]?: Promise<void> };
+  const fork = (runtime[key] ?? Promise.resolve()).then(async () => {
     const sdk = await loadClaudeAgentSdk();
     const previous = process.env.CLAUDE_CONFIG_DIR;
     try {
@@ -93,7 +93,7 @@ export function forkClaudeSession(
     }
   });
   // A failed fork rejects its caller but must not block the next account.
-  forkQueue = fork.then(() => {}, () => {});
+  runtime[key] = fork.then(() => {}, () => {});
   return fork;
 }
 

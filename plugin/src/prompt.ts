@@ -628,6 +628,14 @@ export function extractTextContent(content: unknown): string {
 
 const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
+/** Host context can move, change or disappear between requests. */
+export function userHistoryText(content: unknown): string {
+  return stripSystemUpdates(extractTextContent(content))
+    .replace(SYSTEM_REMINDER_BLOCK, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * One short hash per user message of a conversation, in order: the
  * conversation's shape as far as revert/edit detection needs it.
@@ -636,9 +644,9 @@ const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
  * (steps split per tool call, reasoning dropped), but a user message is
  * sent the same way every time. Two kinds are skipped, because they are
  * not stable across requests: OpenCode's promoted tool media, and
- * <system-reminder> messages. Plan mode splices its reminder in before the
- * user's prompt when sending, but stores it after, so its position moves
- * between requests. Reminder blocks inside other messages are dropped too.
+ * <system-reminder> or <system-update> blocks. Plan mode splices its reminder
+ * in before the user's prompt when sending, but stores it after, so its
+ * position moves between requests. Inline host blocks are dropped too.
  * Attachments count by presence only; their encoding may change.
  */
 export function userHistoryFingerprints(
@@ -667,10 +675,7 @@ function fingerprintedUserMessages(
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
     if (msg?.role !== "user" || isSyntheticToolMediaAt(messages, i)) continue;
-    const text = extractTextContent(msg.content)
-      .replace(SYSTEM_REMINDER_BLOCK, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const text = userHistoryText(msg.content);
     const identity = text || (contentHasAttachments(msg.content) ? "\u0000attachments" : "");
     if (!identity) continue;
     entries.push({ index: i, print: createHash("sha1").update(identity).digest("hex").slice(0, 16) });

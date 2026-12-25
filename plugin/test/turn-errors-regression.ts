@@ -52,6 +52,12 @@ async function main() {
   );
   assert.equal(thrownErrorText(new Error("spawn failed")), "spawn failed");
   assert.equal(classifyClaudeFailure("Prompt is too long"), "context_overflow");
+  assert.equal(classifyClaudeFailure("Prompt is too long: rate limit check skipped"), "context_overflow");
+  assert.equal(classifyClaudeFailure("HTTP 401: context_length_exceeded"), "context_overflow");
+  assert.equal(classifyClaudeFailure("line 401 failed"), "unknown");
+  for (const text of ["API Error: 401", "HTTP 401", "status: 401", "status code 401"]) {
+    assert.equal(classifyClaudeFailure(text), "auth");
+  }
   // Anthropic moving third-party usage off the plan is an account decision:
   // 402, which OpenCode doesn't retry, never a retryable 500.
   assert.equal(classifyClaudeFailure("API Error: 400 Third-party apps now draw from extra usage, not plan limits"), "billing");
@@ -89,11 +95,21 @@ async function main() {
     }
 
     // Buffered: overflow after partial text still returns the 400.
-    failWith([textDelta("partial"), { type: "result", subtype: "success", is_error: true, result: "Prompt is too long" }]);
+    failWith([textDelta("partial"), { type: "result", subtype: "success", is_error: true, result: "Prompt is too long" }], "CLI exited with code 1");
     {
       const res = await post("overflow-late", { stream: false, messages: [{ role: "user", content: "hi" }] });
       assert.equal(res.status, 400);
       assert.ok(openCodeSeesOverflow(await res.json()));
+    }
+
+    // A refusal notice must not hide a later actionable failure.
+    for (const [result, code] of [["Prompt is too long", "context_length_exceeded"], ["You've hit your session limit", "claude_session_limit"]]) {
+      failWith([
+        { type: "system", subtype: "model_refusal_no_fallback" },
+        { type: "result", subtype: "success", is_error: true, result },
+      ]);
+      const res = await post(`refusal-${code}`, { stream: false, messages: [{ role: "user", content: "hi" }] });
+      assert.equal((await res.json()).error.code, code);
     }
 
     // Image errors → non-retryable 400.

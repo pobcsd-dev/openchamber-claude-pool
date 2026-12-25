@@ -1,6 +1,6 @@
 import { enabledAccounts, readAccounts, type Account } from "../../shared/accounts.ts";
 import { defaultConfigDir, isDefaultConfigDir, poolDataDir } from "../../shared/paths.ts";
-import { route } from "../../shared/router.ts";
+import { isAvailable, route } from "../../shared/router.ts";
 import { bindConversation, markLimited, readState, touchConversation, updateState, type PoolState } from "../../shared/state.ts";
 import { findBridgeByConversation } from "./bridge-pool.js";
 import { ACCOUNT_HEADER, CONFIG_DIR_HEADER, KIND_HEADER, SESSION_HEADER } from "./constants.js";
@@ -150,30 +150,30 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
   if (enabled.length === 0) return badAccount("pool");
 
   const sessionKey = req.headers.get(SESSION_HEADER) ?? undefined;
+  const kind = req.headers.get(KIND_HEADER);
+  const primary = !kind || kind === "primary";
 
   // A turn parked on tool results continues on the account that started it.
-  const parked = sessionKey ? findBridgeByConversation(sessionKey) : undefined;
+  const parked = primary && sessionKey ? findBridgeByConversation(sessionKey) : undefined;
   if (parked) {
     touch(dataDir, sessionKey, Date.now());
     return trackActivity(await handle(withAccountDir(req, parked.configDir ?? defaultConfigDir()), body), dataDir, sessionKey);
   }
 
-  const kind = req.headers.get(KIND_HEADER);
-  const primary = !kind || kind === "primary";
   const tried = new Set<string>();
-  let previous: Account | undefined;
-  {
-    const bound = sessionKey ? readState(dataDir).conversations[sessionKey]?.accountId : undefined;
-    previous = bound ? enabled.find((a) => a.id === bound) : undefined;
-  }
+  const initial = readState(dataDir);
+  const bound = sessionKey ? initial.conversations[sessionKey]?.accountId : undefined;
+  // A disabled account can still be the source of the chat's transcript.
+  let boundAccount = bound ? file.accounts.find((a) => a.id === bound) : undefined;
+  const previous = bound ? enabled.find((a) => a.id === bound) : undefined;
 
   // Titles, summaries and the like share the chat's session id but must not move it.
-  if (!primary) {
-    const st = previous ? readState(dataDir).accounts[previous.id] : undefined;
-    if (previous && !st?.needsLogin && !((st?.limitedUntil ?? 0) > Date.now())) {
-      touch(dataDir, sessionKey, Date.now());
-      return trackActivity(await handle(withAccountDir(req, previous.configDir), body), dataDir, sessionKey);
-    }
+  if (!primary && previous && isAvailable(previous, initial.accounts[previous.id], Date.now())) {
+    const res = await handle(withAccountDir(req, previous.configDir), body);
+    const limit = await limitFromResponse(res);
+    if (!limit) return res;
+    updateState((s) => markLimited(s, previous.id, limit.until), dataDir);
+    tried.add(previous.id);
   }
 
   // Fresh numbers before the pick, so an account near its limit is judged on its real usage.
@@ -191,14 +191,15 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
     }
     const account = choice.account;
 
-    if (sessionKey && primary) {
-      if (previous && previous.id !== account.id && migrationHook) {
-        try {
-          migrationHook(sessionKey, previous.configDir, account.configDir);
-        } catch (err) {
-          log.warn("[claude-pool] transcript migration failed; history will be replayed", err instanceof Error ? err.message : err);
-        }
+    if (sessionKey && (primary || kind === "compaction") &&
+        boundAccount && boundAccount.id !== account.id && migrationHook) {
+      try {
+        migrationHook(sessionKey, boundAccount.configDir, account.configDir);
+      } catch (err) {
+        log.warn("[claude-pool] transcript migration failed; history will be replayed", err instanceof Error ? err.message : err);
       }
+    }
+    if (sessionKey && primary) {
       const binding = state.conversations[sessionKey];
       if (!binding || binding.accountId !== account.id || now - binding.at > BINDING_REFRESH_MS) {
         updateState((s) => bindConversation(s, sessionKey, account.id, now), dataDir);
@@ -214,7 +215,7 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
     log.info("[claude-pool] account hit its limit; trying the next one", { account: account.id });
     updateState((s) => markLimited(s, account.id, limit.until), dataDir);
     tried.add(account.id);
-    previous = account;
+    if (primary) boundAccount = account;
   }
   return exhausted(enabled, readState(dataDir));
 }

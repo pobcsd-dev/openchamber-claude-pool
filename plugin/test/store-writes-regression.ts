@@ -6,7 +6,7 @@
  * Run: bun test/store-writes-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +43,40 @@ async function main() {
   assert.equal(store.getForeignSessionId("chat"), undefined);
   store.setForeignSessionId("chat", "sess-2", { modelId: "m", cwd: "/p" });
   assert.equal(store.getForeignSessionId("chat"), "sess-2");
+
+  store.recordTurnStart("cancelled", { count: 1, hash: "discard" });
+  store.clearForeignSessionId("cancelled");
+  store.setForeignSessionId("cancelled", "new");
+  assert.deepEqual(store.getSessionTurns("cancelled"), [], "no boundary from the cancelled turn");
+
+  process.env.XDG_DATA_HOME = join(tmp, "other");
+  store.setForeignSessionId("chat", "sess-2", { modelId: "m", cwd: "/p" });
+  assert.equal(store.getForeignSessionId("chat"), "sess-2", "cache is scoped to the store file");
+  process.env.XDG_DATA_HOME = tmp;
+
+  // A reader holding the previous file sees a complete snapshot across writes.
+  const snapshot = join(tmp, "snapshot");
+  linkSync(path, snapshot);
+  const original = readFileSync(snapshot, "utf8");
+  const writers = ["one", "two", "three"].map((id) => Bun.spawn([process.execPath, "-e", `
+    import { recordTurnStart, setForeignSessionId } from "../src/session-store.ts";
+    for (let i = 1; i <= 12; i++) {
+      recordTurnStart("${id}", { count: i, hash: String(i) });
+      setForeignSessionId("${id}", "session-${id}", { leafUuid: String(i) });
+    }
+  `], { cwd: import.meta.dir, env: { ...process.env, XDG_DATA_HOME: tmp }, stderr: "inherit" }));
+  assert.deepEqual(await Promise.all(writers.map((w) => w.exited)), [0, 0, 0]);
+  for (const id of ["one", "two", "three"]) {
+    assert.equal(store.getForeignSessionId(id), `session-${id}`);
+    assert.equal(store.getSessionTurns(id).length, 12);
+    assert.equal(store.getSessionLeafUuid(id), "12");
+  }
+  assert.equal(readFileSync(snapshot, "utf8"), original, "writes replace the file atomically");
+  assert.deepEqual(readdirSync(join(tmp, "opencode-claude")), ["sessions.json"]);
+
+  writeFileSync(path, "{");
+  assert.throws(() => store.setForeignSessionId("unreadable", "new"), SyntaxError);
+  assert.equal(readFileSync(path, "utf8"), "{", "a failed read cannot wipe the store");
 
   // Transcript lookup from the end, in small chunks to cross borders.
   const file = join(tmp, "transcript.jsonl");
