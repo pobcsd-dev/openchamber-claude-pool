@@ -1487,8 +1487,8 @@ export function buildRuntimeInstructions(): string {
  */
 export type TurnInput = {
   stream: AsyncGenerator<SdkUserPrompt, void, unknown>;
-  /** Resolves once the SDK has taken the message for the CLI. */
-  push(content: string | AnthropicContentBlock[]): Promise<void>;
+  /** True when the SDK takes the message; false on close or timeout. */
+  push(content: string | AnthropicContentBlock[]): Promise<boolean>;
   end(): void;
   ended(): boolean;
 };
@@ -1496,13 +1496,18 @@ export type TurnInput = {
 const TURN_INPUT_TAKE_MS = 2000;
 
 export function createTurnInput(first: string | SdkUserPrompt): TurnInput {
-  type Entry = { prompt: SdkUserPrompt; taken: () => void };
+  type Entry = { prompt: SdkUserPrompt; settle: (taken: boolean) => void };
   const queue: Entry[] = [];
   let wake: (() => void) | null = null;
   let done = false;
   const notify = () => {
     wake?.();
     wake = null;
+  };
+  const end = () => {
+    done = true;
+    for (const entry of queue.splice(0)) entry.settle(false);
+    notify();
   };
   const firstPrompt: SdkUserPrompt =
     typeof first === "string"
@@ -1514,45 +1519,46 @@ export function createTurnInput(first: string | SdkUserPrompt): TurnInput {
       while (!done) {
         const entry = queue.shift();
         if (entry) {
-          entry.taken();
+          entry.settle(true);
           yield entry.prompt;
           continue;
         }
         await new Promise<void>((resolve) => (wake = resolve));
       }
     } finally {
-      done = true;
-      for (const entry of queue.splice(0)) entry.taken();
+      end();
     }
   }
   return {
     stream: stream(),
     push(content) {
-      if (done) return Promise.resolve();
+      if (done) return Promise.resolve(false);
       // A CLI that stops reading must not hold the tool results back.
-      return new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, TURN_INPUT_TAKE_MS);
-        timer.unref?.();
-        const taken = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        queue.push({
+      return new Promise<boolean>((resolve) => {
+        const entry: Entry = {
           prompt: {
             type: "user",
             message: { role: "user", content },
             parent_tool_use_id: null,
             priority: "next",
           } as SdkUserPrompt,
-          taken,
-        });
+          settle(taken) {
+            clearTimeout(timer);
+            resolve(taken);
+          },
+        };
+        const timer = setTimeout(() => {
+          // Withdraw the message before it goes into the tool result.
+          const index = queue.indexOf(entry);
+          if (index >= 0) queue.splice(index, 1);
+          resolve(false);
+        }, TURN_INPUT_TAKE_MS);
+        timer.unref?.();
+        queue.push(entry);
         notify();
       });
     },
-    end() {
-      done = true;
-      notify();
-    },
+    end,
     ended: () => done,
   };
 }

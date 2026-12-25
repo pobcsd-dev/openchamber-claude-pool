@@ -9,11 +9,13 @@ import {
   openSync,
   readSync,
   readdirSync,
+  renameSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonFile, withLock, writeJsonAtomic } from "../../shared/store-io.ts";
 import { claudeConfigDir } from "./config-dir.js";
+import { log } from "./log.js";
 
 export type ClaudeSessionBinding = {
   conversationKey: string;
@@ -68,7 +70,7 @@ function loadStore(path: string): Record<string, ClaudeSessionBinding> {
   const parsed = readJsonFile(path);
   if (parsed === undefined) return {};
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Invalid Claude session store");
+    throw new SyntaxError("Invalid Claude session store");
   }
   return parsed as Record<string, ClaudeSessionBinding>;
 }
@@ -106,6 +108,31 @@ const { written, pendingTurns } = ((globalThis as Record<symbol, unknown>)[STORE
   written: new Map(), pendingTurns: new Map(),
 }) as SessionStoreState;
 
+/** Only quarantine malformed data while holding the lock. I/O errors leave the file alone. */
+function loadLocked(path: string): Record<string, ClaudeSessionBinding> {
+  try {
+    return loadStore(path);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    const backup = existsSync(`${path}.bak`) ? `${path}.bak.${Date.now()}` : `${path}.bak`;
+    renameSync(path, backup);
+    for (const key of written.keys()) {
+      if (key.startsWith(`${path}\0`)) written.delete(key);
+    }
+    log.warn("[opencode-claude] invalid sessions.json moved to a backup", { backup });
+    return {};
+  }
+}
+
+function withStoreLock(path: string, mutate: (store: Record<string, ClaudeSessionBinding>) => void): void {
+  try {
+    withLock(`${path}.lock`, () => mutate(loadLocked(path)));
+  } catch (err) {
+    // A failed lock or write must not interrupt a running turn or tool resume.
+    log.warn("[opencode-claude] could not update sessions.json", err instanceof Error ? err.message : String(err));
+  }
+}
+
 function sameBinding(a: StoredBinding | undefined, b: StoredBinding): boolean {
   return (
     !!a &&
@@ -123,20 +150,20 @@ function sameBoundary(a: BoundaryKey | undefined, b: BoundaryKey): boolean {
 
 function updateBinding(
   conversationKey: string,
-  update: (previous: ClaudeSessionBinding | undefined) => StoredBinding | undefined,
+  update: (previous: ClaudeSessionBinding | undefined, key: string) => StoredBinding | undefined,
 ): void {
   const path = storePath();
-  withLock(`${path}.lock`, () => {
-    const store = loadStore(path);
+  const key = `${path}\0${conversationKey}`;
+  withStoreLock(path, (store) => {
     const previous = store[conversationKey];
-    const next = update(previous);
+    const next = update(previous, key);
     if (!next) return;
     if (!sameBinding(previous, next)) {
       store[conversationKey] = { ...next, updatedAt: Date.now() };
       writeJsonAtomic(path, store);
     }
-    written.set(`${path}\0${conversationKey}`, next);
-    pendingTurns.delete(conversationKey);
+    written.set(key, next);
+    pendingTurns.delete(key);
   });
 }
 
@@ -145,10 +172,11 @@ export function setForeignSessionId(
   foreignSessionId: string,
   meta?: { modelId?: string; cwd?: string; leafUuid?: string },
 ): void {
-  const cached = written.get(`${storePath()}\0${conversationKey}`);
+  const key = `${storePath()}\0${conversationKey}`;
+  const cached = written.get(key);
   if (
     cached &&
-    !pendingTurns.has(conversationKey) &&
+    !pendingTurns.has(key) &&
     cached.foreignSessionId === foreignSessionId &&
     cached.modelId === meta?.modelId &&
     cached.cwd === meta?.cwd &&
@@ -168,7 +196,7 @@ export function setForeignSessionId(
         ? { ...turn }
         : { ...turn, sessionId: previous.foreignSessionId },
     );
-    for (const pending of pendingTurns.get(conversationKey) ?? []) {
+    for (const pending of pendingTurns.get(key) ?? []) {
       if (!sameBoundary(turns.at(-1), pending)) turns.push({ ...pending });
     }
     if (turns.length > 0 && leafUuid) {
@@ -205,7 +233,7 @@ export function recordTurnStart(
   boundary: BoundaryKey,
   before?: BoundaryKey,
 ): void {
-  updateBinding(conversationKey, (binding) => {
+  updateBinding(conversationKey, (binding, key) => {
     const turns = [...(binding?.turns ?? [])];
     if (binding && turns.length === 0 && before && before.count > 0 && !sameBoundary(before, boundary)) {
       turns.push(atLeaf(before, binding));
@@ -214,7 +242,7 @@ export function recordTurnStart(
       turns.push(atLeaf(boundary, binding));
     }
     if (!binding) {
-      pendingTurns.set(conversationKey, turns);
+      pendingTurns.set(key, turns);
       return;
     }
     const { updatedAt: _updatedAt, ...stored } = binding;
@@ -477,10 +505,10 @@ function chainEntryUuid(line: string): string | undefined {
 
 export function clearForeignSessionId(conversationKey: string): void {
   const path = storePath();
-  withLock(`${path}.lock`, () => {
-    pendingTurns.delete(conversationKey);
-    written.delete(`${path}\0${conversationKey}`);
-    const store = loadStore(path);
+  const key = `${path}\0${conversationKey}`;
+  pendingTurns.delete(key);
+  written.delete(key);
+  withStoreLock(path, (store) => {
     if (!(conversationKey in store)) return;
     delete store[conversationKey];
     writeJsonAtomic(path, store);

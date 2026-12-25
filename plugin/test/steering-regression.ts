@@ -18,7 +18,7 @@ import {
 } from "./helpers.ts";
 
 async function main() {
-  const { collectSteering, SYNTHETIC_TOOL_MEDIA_PROMPT, userHistoryFingerprints } = await import(
+  const { collectSteering, createTurnInput, SYNTHETIC_TOOL_MEDIA_PROMPT, userHistoryFingerprints } = await import(
     "../src/prompt.ts"
   );
   const texts = (messages: unknown[]) =>
@@ -77,10 +77,10 @@ async function main() {
   const inputText = (sink: any[]) =>
     sink.map((m) => (typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content))).join("\n");
 
-  async function run(session: string, afterResult: unknown[], sink: any[] = [], onSteer?: () => void) {
+  async function run(session: string, afterResult: unknown[], sink: any[] | null = [], onSteer?: () => void) {
     let received: string | null = null;
     proxy.setClaudeQueryStarter(async (params) => {
-      drainInput(params, sink, onSteer);
+      if (sink) drainInput(params, sink, onSteer);
       return mockHandle(
         (async function* () {
           yield { type: "system", subtype: "init", session_id: `${session}-sess` };
@@ -137,6 +137,25 @@ async function main() {
     assert.equal(inputText(early), "first message");
     assert.doesNotMatch(fallback!, /first message/);
     assert.match(fallback!, /see picture[\s\S]*last message[\s\S]*image/);
+
+    // No reader: a timed-out message goes in the result exactly once, and
+    // cannot be delivered again if the SDK starts reading later.
+    const stalled = createTurnInput("initial");
+    await stalled.stream.next();
+    const timeout = stalled.push("expired");
+    const missed = await run("steer-timeout", [
+      { role: "user", content: "expired" }, { role: "user", content: "also pending" },
+    ], null);
+    assert.match(missed!, /expired[\s\S]*also pending/);
+    assert.equal(await timeout, false);
+    const taken = stalled.push("next");
+    assert.equal((await stalled.stream.next()).value?.message.content, "next");
+    assert.equal(await taken, true);
+    const queued = stalled.push("unread");
+    stalled.end();
+    assert.equal(await queued, false);
+    assert.equal(await stalled.push("closed"), false);
+    assert.equal((await stalled.stream.next()).done, true);
 
     const plain = await run("steer-no", []);
     assert.equal(plain, "exit 0");

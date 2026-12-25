@@ -1110,13 +1110,12 @@ async function handleChatCompletions(
           const prompt = Array.isArray(m.prompt)
             ? await downscaleAnthropicBlocksAsync(m.prompt)
             : m.prompt;
-          if (existing.input!.ended()) {
-            // The input closed during resize. Only the unpushed messages
-            // still need to travel with the tool result.
+          if (!(await existing.input!.push(prompt))) {
+            // The input closed or the SDK stopped reading. Only the messages
+            // it did not take still need to travel with the tool result.
             steering = await downscaleMcpContentAsync(freshSteering.slice(i).flatMap((s) => s.blocks));
             break;
           }
-          await existing.input!.push(prompt);
         }
       } else if (steeringToolId !== undefined) {
         steering = await downscaleMcpContentAsync(steeringBlocks);
@@ -2702,7 +2701,8 @@ async function probeTurnEvents(
 ): Promise<TurnProbe> {
   const iterator = events[Symbol.asyncIterator]();
   const buffered: unknown[] = [];
-  // A refusal without fallback, when the turn then fails, is the cause.
+  // As in buffered turns, a refusal explains an empty response unless
+  // Claude subsequently reports a limit or context overflow.
   let refusal: string | null = null;
   const fail = async (errorText: string): Promise<TurnProbe> => {
     try {
@@ -2710,7 +2710,11 @@ async function probeTurnEvents(
     } catch {
       // ignore
     }
-    return { status: "failed", errorText: refusal ?? errorText };
+    const kind = classifyClaudeFailure(errorText);
+    return {
+      status: "failed",
+      errorText: kind === "rate_limit" || kind === "context_overflow" ? errorText : (refusal ?? errorText),
+    };
   };
   try {
     while (true) {

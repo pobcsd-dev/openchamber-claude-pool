@@ -6,9 +6,10 @@
  * Run: bun test/store-writes-regression.ts
  */
 import assert from "node:assert/strict";
-import { linkSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 async function main() {
   const tmp = mkdtempSync(join(tmpdir(), "opencode-claude-store-"));
@@ -49,10 +50,16 @@ async function main() {
   store.setForeignSessionId("cancelled", "new");
   assert.deepEqual(store.getSessionTurns("cancelled"), [], "no boundary from the cancelled turn");
 
+  store.recordTurnStart("pending", { count: 1, hash: "original" });
   process.env.XDG_DATA_HOME = join(tmp, "other");
   store.setForeignSessionId("chat", "sess-2", { modelId: "m", cwd: "/p" });
   assert.equal(store.getForeignSessionId("chat"), "sess-2", "cache is scoped to the store file");
+  store.setForeignSessionId("pending", "other");
+  assert.deepEqual(store.getSessionTurns("pending"), [], "pending turns stay in their own store");
+  store.clearForeignSessionId("pending");
   process.env.XDG_DATA_HOME = tmp;
+  store.setForeignSessionId("pending", "original");
+  assert.equal(store.getSessionTurns("pending")[0]?.hash, "original");
 
   // A reader holding the previous file sees a complete snapshot across writes.
   const snapshot = join(tmp, "snapshot");
@@ -75,8 +82,43 @@ async function main() {
   assert.deepEqual(readdirSync(join(tmp, "opencode-claude")), ["sessions.json"]);
 
   writeFileSync(path, "{");
-  assert.throws(() => store.setForeignSessionId("unreadable", "new"), SyntaxError);
-  assert.equal(readFileSync(path, "utf8"), "{", "a failed read cannot wipe the store");
+  store.setForeignSessionId("recovered", "new");
+  assert.equal(readFileSync(`${path}.bak`, "utf8"), "{");
+  assert.equal(store.getForeignSessionId("recovered"), "new");
+  store.setForeignSessionId("chat", "sess-2", { modelId: "m", cwd: "/p" });
+  assert.equal(store.getForeignSessionId("chat"), "sess-2", "quarantine invalidates stale writes");
+  writeFileSync(path, "[]");
+  store.clearForeignSessionId("chat");
+  assert.equal(readFileSync(`${path}.bak`, "utf8"), "{", "the earlier backup survives");
+  const backup = readdirSync(join(tmp, "opencode-claude")).find((name) => name.startsWith("sessions.json.bak."));
+  assert.ok(backup);
+  assert.equal(readFileSync(join(tmp, "opencode-claude", backup), "utf8"), "[]");
+
+  // An I/O error is not corrupt JSON. Skip the mutation and keep the original.
+  mkdirSync(path);
+  assert.doesNotThrow(() => store.setForeignSessionId("io", "session"));
+  assert.doesNotThrow(() => store.clearForeignSessionId("io"));
+  assert.deepEqual(readdirSync(path), []);
+
+  const { tmp: proxyTmp, post, proxy } = await startMockedProxy("store-recovery");
+  try {
+    const dir = join(proxyTmp, "opencode-claude");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "sessions.json"), "{");
+    proxy.setClaudeQueryStarter(async () => mockHandle((async function* () {
+      yield { type: "system", subtype: "init", session_id: "healed" };
+      yield textDelta("ok");
+      yield { type: "result", is_error: false, usage: {} };
+    })()));
+    const response = await post("recovery", { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).choices[0].message.content, "ok");
+    assert.equal(store.getForeignSessionId("recovery"), "healed");
+    assert.equal(readFileSync(join(dir, "sessions.json.bak"), "utf8"), "{");
+  } finally {
+    proxy.setClaudeQueryStarter(null);
+    await proxy.stopProxy();
+  }
 
   // Transcript lookup from the end, in small chunks to cross borders.
   const file = join(tmp, "transcript.jsonl");
