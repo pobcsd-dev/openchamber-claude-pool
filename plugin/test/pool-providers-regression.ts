@@ -41,7 +41,7 @@ const ctx: any = {
   options: {},
   location: { directory: home },
   provider: {
-    transform: async (fn: any) => fn({ add: (p: any) => added.push({ id: p.info.id, account: p.info.settings.headers["x-claude-pool-account"], modelProviders: [...new Set(p.models.map((m: any) => m.providerID))] }) }),
+    transform: async (fn: any) => fn({ add: (p: any) => added.push({ id: p.info.id, account: p.info.headers["x-claude-pool-account"], modelProviders: [...new Set(p.models.map((m: any) => m.providerID))] }) }),
     reload: async () => {},
   },
   session: { hook: async (_n: string, cb: any, opts: unknown) => { hook = cb; hookOptions = opts; return { dispose() {} }; }, switchModel: async () => {} },

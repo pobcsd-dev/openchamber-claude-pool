@@ -118,13 +118,10 @@ export function buildProviderInfo(baseURL: string, spec: PoolProviderSpec): Prov
     // Accounts are managed by the Claude Pool extension, not an OpenCode credential.
     activation: "enabled",
     package: OPENAI_COMPATIBLE_PACKAGE,
-    settings: {
-      baseURL,
-      provider: spec.id,
-      apiKey: "claude-pool-proxy",
-      // Generate.text skips the model.request hook, so the account travels with the provider.
-      headers: { [ACCOUNT_HEADER]: accountFromProviderId(spec.id) },
-    },
+    settings: { baseURL, provider: spec.id, apiKey: "claude-pool-proxy" },
+    // Generate.text skips the model.request hook, so the account travels with the provider.
+    // Top level: OpenCode replaces settings.headers with these.
+    headers: { [ACCOUNT_HEADER]: accountFromProviderId(spec.id) },
   } as unknown as ProviderInfo;
 }
 
