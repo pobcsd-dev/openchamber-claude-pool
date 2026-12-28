@@ -1,7 +1,7 @@
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/api-version.js
+// node_modules/@openchamber/sdk/dist/api-version.js
 var OPENCHAMBER_SDK_CHANNEL = "openchamber.sdk";
 var OPENCHAMBER_SDK_API_VERSION = 1;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/scrollbar-style.js
+// node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
 :root {
@@ -60,13 +60,13 @@ function installGuestScrollbarActivity(doc) {
   }, { capture: true, passive: true });
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/workspace.js
+// node_modules/@openchamber/sdk/dist/workspace.js
 var GUEST_STORAGE_KEY_MAX = 128;
 var GUEST_STORAGE_VALUE_BYTES = 65536;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/shells.js
+// node_modules/@openchamber/sdk/dist/shells.js
 var GUEST_SHELL_ID_MAX = 128;
 var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/microphone.js
+// node_modules/@openchamber/sdk/dist/microphone.js
 var GUEST_MICROPHONE_SAMPLE_RATE_MIN = 8000;
 var GUEST_MICROPHONE_SAMPLE_RATE_MAX = 192000;
 var GUEST_MICROPHONE_OPEN_TIMEOUT_MS = 120000;
@@ -110,7 +110,7 @@ var createSampleQueue = (capacity) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/status-controls.js
+// node_modules/@openchamber/sdk/dist/status-controls.js
 var GUEST_STATUS_CONTROLS_MAX = 4;
 var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 var GUEST_STATUS_CONTROL_LABEL_MAX = 60;
@@ -152,11 +152,11 @@ var isGuestStatusControls = (controls) => {
   }
   return true;
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/manifest.js
+// node_modules/@openchamber/sdk/dist/manifest.js
 var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/session-events.js
+// node_modules/@openchamber/sdk/dist/session-events.js
 var GUEST_SESSION_EVENT_TYPES = [
   "turn-finished",
   "turn-failed",
@@ -169,10 +169,10 @@ var GUEST_SESSION_EVENT_TYPES = [
 ];
 var SESSION_EVENTS_IDLE_MS = 10 * 60000;
 var EVENT_TYPES = new Set(GUEST_SESSION_EVENT_TYPES);
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-host.js
+// node_modules/@openchamber/sdk/dist/service-host.js
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_IDLE_MS = 10 * 60000;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/file-editor.js
+// node_modules/@openchamber/sdk/dist/file-editor.js
 var GUEST_FILE_EDITOR_CONTENT_MAX = 20000000;
 var GUEST_FILE_EDITOR_VERSION_MAX = 256;
 var patternExpressions = new Map;
@@ -191,7 +191,7 @@ var sameFileEditorDocument = (left, right) => {
   }
   return true;
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/popover.js
+// node_modules/@openchamber/sdk/dist/popover.js
 var GUEST_POPOVER_ID = /^[A-Za-z0-9_-]{1,80}$/;
 var GUEST_POPOVER_COORDINATE_MAX = 1e5;
 var GUEST_POPOVER_WIDTH_MIN = 160;
@@ -234,7 +234,7 @@ var isGuestPopoverRequest = (request) => {
   }
 };
 
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/contract.js
+// node_modules/@openchamber/sdk/dist/contract.js
 var GUEST_BLOCK_ANSWER_MAX = 2000;
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var isStartSessionResult = (value) => Boolean(value && "sessionId" in value);
@@ -453,7 +453,7 @@ var readHostMessage = (data) => {
   return wire;
 };
 
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/host.js
+// node_modules/@openchamber/sdk/dist/host.js
 var isKeyEvent = (event) => ("key" in event) && ("metaKey" in event) && ("ctrlKey" in event);
 var isSaveShortcut = (event) => (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
 
@@ -1547,7 +1547,7 @@ var connectHost = (options = {}) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-providers.js
+// node_modules/@openchamber/sdk/dist/service-providers.js
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",
   "browser.snapshot",
@@ -1568,10 +1568,10 @@ var SOURCE_CONTROL_PROVIDER_IDLE_MS = 10 * 60000;
 var NOTIFICATIONS_PROVIDER_IDLE_MS = 10 * 60000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-surface.js
+// node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/theme.js
+// node_modules/@openchamber/sdk/dist/ui/theme.js
 var TOKEN_VARS = [
   ["--oc-bg", "background"],
   ["--oc-elevated", "elevated"],
@@ -1660,7 +1660,7 @@ var applyHostReady = (ctx, root) => {
     root.dataset.ocTheme = ctx.theme.mode;
   }
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/style.js
+// node_modules/@openchamber/sdk/dist/ui/style.js
 var OC_ALIAS = {
   "surface-background": "bg",
   "surface-elevated": "elevated",
@@ -1970,7 +1970,7 @@ var UI_CSS = `
 ${GUEST_SCROLLBAR_CSS}
 ${UI_SIZE_CSS}
 ${GUEST_UI_LOOK_CSS}`;
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/dom.js
+// node_modules/@openchamber/sdk/dist/ui/dom.js
 var STYLE_ID = "oc-sdk-ui-style";
 var clearNode = (node) => {
   while (node.firstChild) {
@@ -2029,7 +2029,7 @@ var onOutsideClick = (node, handler) => {
   };
 };
 
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/button.js
+// node_modules/@openchamber/sdk/dist/ui/button.js
 var ring = () => {
   const spinner = document.createElement("span");
   spinner.className = "oc-sdk-spinner-ring";
@@ -2076,7 +2076,7 @@ var mountButton = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/field.js
+// node_modules/@openchamber/sdk/dist/ui/field.js
 var mountTextField = (root, initial) => {
   ensureStyle(UI_CSS);
   let props = initial;
@@ -2123,7 +2123,7 @@ var mountTextField = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/icons.js
+// node_modules/@openchamber/sdk/dist/ui/icons.js
 var SVG_NS = "http://www.w3.org/2000/svg";
 var ICON_PATH = {
   search: "M18.031 16.617l4.283 4.282-1.415 1.415-4.282-4.283A8.96 8.96 0 0 1 11 20c-4.968 0-9-4.032-9-9s4.032-9 9-9 9 4.032 9 9a8.96 8.96 0 0 1-1.969 5.617zm-2.006-.742A6.977 6.977 0 0 0 18 11c0-3.868-3.133-7-7-7-3.868 0-7 3.132-7 7 0 3.867 3.132 7 7 7a6.977 6.977 0 0 0 4.875-1.975l.15-.15z",
@@ -2148,7 +2148,7 @@ var icon = (name, size, className) => {
   node.append(path);
   return node;
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/navigation.js
+// node_modules/@openchamber/sdk/dist/ui/navigation.js
 var navigationKey = (event, axis = "vertical") => {
   const [next, previous] = axis === "vertical" ? ["ArrowDown", "ArrowUp"] : ["ArrowRight", "ArrowLeft"];
   if (event.key === next || event.ctrlKey && event.key.toLowerCase() === "n")
@@ -2182,7 +2182,7 @@ var moveListSelection = (items, currentId, key) => {
   return target?.id ?? null;
 };
 
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/option.js
+// node_modules/@openchamber/sdk/dist/ui/option.js
 var optionId = (uid, id) => `${uid}-${id ?? ""}`;
 var createOption = (uid, role, spec, on) => {
   const node = button("oc-sdk-option");
@@ -2223,7 +2223,7 @@ var highlightOption = (container, focusOwner, uid, id) => {
   container.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
 };
 
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/popup.js
+// node_modules/@openchamber/sdk/dist/ui/popup.js
 var placePopup = (popup, trigger) => {
   const rect = trigger.getBoundingClientRect();
   popup.style.minWidth = `${Math.round(rect.width)}px`;
@@ -2261,7 +2261,7 @@ var openPopup = (host, trigger, popup, close) => {
     popup.remove();
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/checkbox.js
+// node_modules/@openchamber/sdk/dist/ui/checkbox.js
 var mountToggle = (root, initial, role) => {
   ensureStyle(UI_CSS);
   let props = initial;
@@ -2304,7 +2304,7 @@ var mountToggle = (root, initial, role) => {
 };
 var mountCheckbox = (root, initial) => mountToggle(root, initial, "checkbox");
 var mountSwitch = (root, initial) => mountToggle(root, initial, "switch");
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/badge.js
+// node_modules/@openchamber/sdk/dist/ui/badge.js
 var applyTone = (node, tone) => {
   setAttr(node, "data-tone", tone && tone !== "neutral" ? tone : null);
 };
@@ -2328,7 +2328,7 @@ var mountBadge = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/empty.js
+// node_modules/@openchamber/sdk/dist/ui/empty.js
 var mountEmpty = (root, initial) => {
   ensureStyle(UI_CSS);
   let props = initial;
@@ -2369,7 +2369,7 @@ var mountEmpty = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/spinner.js
+// node_modules/@openchamber/sdk/dist/ui/spinner.js
 var mountSpinner = (root, initial = {}) => {
   ensureStyle(UI_CSS);
   let props = initial;
@@ -2397,7 +2397,7 @@ var mountSpinner = (root, initial = {}) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/banner.js
+// node_modules/@openchamber/sdk/dist/ui/banner.js
 var mountBanner = (root, initial) => {
   ensureStyle(UI_CSS);
   let props = initial;
@@ -2442,7 +2442,7 @@ var mountBanner = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/progress.js
+// node_modules/@openchamber/sdk/dist/ui/progress.js
 var clampProgress = (value) => Number.isFinite(value) ? Math.min(100, Math.max(0, Math.floor(value))) : 0;
 var mountProgress = (root, initial) => {
   ensureStyle(UI_CSS);
@@ -2490,7 +2490,7 @@ var mountProgress = (root, initial) => {
     }
   };
 };
-// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/menu.js
+// node_modules/@openchamber/sdk/dist/ui/menu.js
 var actions = (items) => items.filter((item) => !("separator" in item));
 var menuCount = 0;
 var mountMenu = (root, initial) => {
