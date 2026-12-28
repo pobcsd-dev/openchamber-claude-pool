@@ -89,9 +89,12 @@ export function buildProviderModel(model: ClaudeModel, id: string, providerID: s
       input: ["text", "image", "pdf"],
       output: ["text"],
     },
-    // Effort travels in a header set by the model.request hook, so variants
-    // carry no settings and OpenCode never sends reasoning_effort itself.
-    variants: buildEffortVariants(model).map((effort) => ({ id: effort })),
+    // Effort travels in a header, so OpenCode never sends reasoning_effort
+    // itself. The model.request hook sets it too, but not for stateless calls.
+    variants: buildEffortVariants(model).map((effort) => ({
+      id: effort,
+      headers: { [EFFORT_HEADER]: encodeClaudeModelSelection(resolveClaudeModelSelection(id, effort)) },
+    })),
     time: { released: 0 },
     cost: [],
     status: "active",

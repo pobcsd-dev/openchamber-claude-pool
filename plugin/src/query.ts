@@ -337,6 +337,8 @@ export type StartClaudeQueryParams = {
    * the user's own setting; there is no reason to force it on.
    */
   autoCompactEnabled?: false;
+  /** JSON Schema of the answer; Claude's result then carries a checked `structured_output`. */
+  outputSchema?: Record<string, unknown>;
   /** Stop utility queries such as title generation after one model turn. */
   maxTurns?: number;
   /** false keeps one-shot utility turns out of ~/.claude/projects history. */
@@ -461,6 +463,10 @@ export async function startClaudeQuery(
 
   if (Number.isInteger(params.maxTurns) && Number(params.maxTurns) > 0) {
     options.maxTurns = params.maxTurns;
+  }
+
+  if (params.outputSchema) {
+    options.outputFormat = { type: "json_schema", schema: params.outputSchema };
   }
 
   if (typeof params.canUseTool === "function") {
