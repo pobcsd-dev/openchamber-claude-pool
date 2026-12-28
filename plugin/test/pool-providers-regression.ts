@@ -34,14 +34,14 @@ assert.equal(accountFromProviderId("claude-pool-XYZ"), null);
 
 // setup registers those providers and an unscoped hook that tags requests
 const plugin = (await import("../src/index.ts")).default;
-const added: Array<{ id: string; modelProviders: string[] }> = [];
+const added: Array<{ id: string; modelProviders: string[]; account: string }> = [];
 let hook: ((r: any) => Promise<void>) | undefined;
 let hookOptions: unknown;
 const ctx: any = {
   options: {},
   location: { directory: home },
   provider: {
-    transform: async (fn: any) => fn({ add: (p: any) => added.push({ id: p.info.id, modelProviders: [...new Set(p.models.map((m: any) => m.providerID))] }) }),
+    transform: async (fn: any) => fn({ add: (p: any) => added.push({ id: p.info.id, account: p.info.headers["x-claude-pool-account"], modelProviders: [...new Set(p.models.map((m: any) => m.providerID))] }) }),
     reload: async () => {},
   },
   session: { hook: async (_n: string, cb: any, opts: unknown) => { hook = cb; hookOptions = opts; return { dispose() {} }; }, switchModel: async () => {} },
@@ -51,6 +51,8 @@ const ctx: any = {
 const dispose = await plugin.setup(ctx);
 assert.deepEqual(added.map((p) => p.id), ["claude-pool", "claude-pool-aaaaaa", "claude-pool-bbbbbb"]);
 for (const p of added) assert.deepEqual(p.modelProviders, [p.id], "models carry their own provider id");
+// Stateless generation never reaches the hook: each provider names its own account.
+assert.deepEqual(added.map((p) => p.account), ["pool", "aaaaaa", "bbbbbb"]);
 assert.equal(hookOptions, undefined, "hook is unscoped");
 
 const req = (providerID: string) => ({ sessionID: "s1", agent: "build", kind: "primary", model: { id: "sonnet", providerID }, headers: {} as Record<string, string> });

@@ -61269,7 +61269,8 @@ function buildProviderInfo(baseURL, spec) {
     name: spec.name,
     activation: "enabled",
     package: OPENAI_COMPATIBLE_PACKAGE,
-    settings: { baseURL, provider: spec.id, apiKey: "claude-pool-proxy" }
+    settings: { baseURL, provider: spec.id, apiKey: "claude-pool-proxy" },
+    headers: { [ACCOUNT_HEADER]: accountFromProviderId(spec.id) }
   };
 }
 var MODEL_REFRESH_INTERVAL_MS = 10 * 60000;
