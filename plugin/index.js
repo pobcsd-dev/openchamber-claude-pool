@@ -55118,6 +55118,9 @@ async function startClaudeQuery(params) {
   if (Number.isInteger(params.maxTurns) && Number(params.maxTurns) > 0) {
     options.maxTurns = params.maxTurns;
   }
+  if (params.outputSchema) {
+    options.outputFormat = { type: "json_schema", schema: params.outputSchema };
+  }
   if (typeof params.canUseTool === "function") {
     options.canUseTool = params.canUseTool;
   }
@@ -59472,8 +59475,8 @@ async function handleChatCompletions(req, body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const sessionHeader = req.headers.get(SESSION_HEADER);
   const metaKind = resolveMetaKind(req.headers.get(KIND_HEADER), sessionHeader, messages);
-  const standalone = !sessionHeader && (metaKind === "title" || metaKind === "generate");
-  const conversationKey = requestKeyNamespace(metaKind) + (sessionHeader || (standalone ? `req_${randomUUID()}` : conversationKeyFromMessages(messages)));
+  const standalone = metaKind === "generate" || !sessionHeader && metaKind === "title";
+  const conversationKey = requestKeyNamespace(metaKind) + (standalone ? `req_${randomUUID()}` : sessionHeader || conversationKeyFromMessages(messages));
   let summaryResume = null;
   if (metaKind === "summary") {
     const chatKey = sessionHeader || conversationKeyFromMessages(messages);
@@ -60014,6 +60017,9 @@ ${sessionContext}`] : []
     });
   }
   const queryModel = metaKind === "title" ? META_REQUEST_MODEL : model;
+  const generateEffort = metaKind === "generate" ? selection.effort : undefined;
+  const forcedTool = typeof body.tool_choice === "object" ? body.tool_choice?.function?.name : undefined;
+  const answerTool = metaKind === "generate" && forcedTool ? openCodeTools.find((t) => t.function?.name === forcedTool)?.function : undefined;
   handle = withGracefulStop(await queryStarter(summaryResume ? {
     prompt: queryPrompt,
     cwd,
@@ -60042,15 +60048,16 @@ ${sessionContext}`] : []
     cwd,
     model: queryModel,
     resume: isMetaRequest ? undefined : resume,
-    effort: isMetaRequest ? undefined : selection.effort,
+    effort: isMetaRequest ? generateEffort : selection.effort,
     fastMode,
     env,
     mcpServers: isMetaRequest ? undefined : mcpServers,
     autoCompactEnabled: isMetaRequest || req.headers.get(DISABLE_AUTO_COMPACT_HEADER) === "1" ? false : undefined,
-    maxTurns: isMetaRequest ? 1 : undefined,
+    outputSchema: answerTool?.parameters,
+    maxTurns: isMetaRequest && !answerTool ? 1 : undefined,
     persistSession: isMetaRequest ? false : undefined,
     isolateMcp: true,
-    thinking: isMetaRequest ? { type: "disabled" } : undefined,
+    thinking: isMetaRequest && !generateEffort ? { type: "disabled" } : undefined,
     settingSources: isMetaRequest ? [] : undefined,
     skills: isMetaRequest ? [] : undefined,
     tools: [],
@@ -60210,6 +60217,14 @@ ${sessionContext}`] : []
           modelFallbackHandler?.(sessionHeader, target, selection.effort);
         }
         yield event;
+        const structured = event?.structured_output;
+        if (answerTool && structured !== undefined) {
+          yield {
+            type: "__park__",
+            tools: [{ id: `call_${randomUUID()}`, name: answerTool.name, arguments: JSON.stringify(structured) }]
+          };
+          return;
+        }
       }
     } finally {
       if (!handedOff) {
@@ -61248,7 +61263,10 @@ function buildProviderModel(model, id, providerID, compactAt) {
       input: ["text", "image", "pdf"],
       output: ["text"]
     },
-    variants: buildEffortVariants(model).map((effort) => ({ id: effort })),
+    variants: buildEffortVariants(model).map((effort) => ({
+      id: effort,
+      headers: { [EFFORT_HEADER]: encodeClaudeModelSelection(resolveClaudeModelSelection(id, effort)) }
+    })),
     time: { released: 0 },
     cost: [],
     status: "active",

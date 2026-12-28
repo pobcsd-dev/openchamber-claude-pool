@@ -258,6 +258,7 @@ type ChatCompletionRequest = {
   model?: string;
   messages?: OpenAIMessage[];
   tools?: OpenAITool[];
+  tool_choice?: string | { function?: { name?: string } };
   stream?: boolean;
   temperature?: number;
 };
@@ -943,12 +944,13 @@ async function handleChatCompletions(
     sessionHeader,
     messages,
   );
-  // A title or generate call without a session belongs to no chat: keyed
-  // by its prompt, concurrent calls sharing a preamble stopped each other.
-  const standalone = !sessionHeader && (metaKind === "title" || metaKind === "generate");
+  // Generate calls are independent, also several at once from one chat, and a
+  // title call without a session belongs to no chat. Sharing a key, concurrent
+  // calls stopped each other.
+  const standalone = metaKind === "generate" || (!sessionHeader && metaKind === "title");
   const conversationKey =
     requestKeyNamespace(metaKind) +
-    (sessionHeader || (standalone ? `req_${randomUUID()}` : conversationKeyFromMessages(messages)));
+    (standalone ? `req_${randomUUID()}` : sessionHeader || conversationKeyFromMessages(messages));
   // OpenCode is summarizing this chat. The chat itself is left alone: with
   // background compaction the summary is written ahead of time while the
   // chat goes on with its full history, and stopping its turn or dropping
@@ -1789,6 +1791,14 @@ async function startNewTurn(input: {
   // model, which knows the conversation best. Generation is an explicit model
   // choice by the caller; keep it.
   const queryModel = metaKind === "title" ? META_REQUEST_MODEL : model;
+  // One-off requests keep the effort their caller picked, if any.
+  const generateEffort = metaKind === "generate" ? selection.effort : undefined;
+  // OpenCode forces one tool on a one-off request to get its answer in a
+  // fixed format. Claude's structured output gives the same value, checked.
+  const forcedTool = typeof body.tool_choice === "object" ? body.tool_choice?.function?.name : undefined;
+  const answerTool = metaKind === "generate" && forcedTool
+    ? openCodeTools.find((t) => t.function?.name === forcedTool)?.function
+    : undefined;
   handle = withGracefulStop(await queryStarter(
     summaryResume
       ? {
@@ -1829,14 +1839,16 @@ async function startNewTurn(input: {
     cwd,
     model: queryModel,
     resume: isMetaRequest ? undefined : resume,
-    effort: isMetaRequest ? undefined : selection.effort,
+    effort: isMetaRequest ? generateEffort : selection.effort,
     fastMode,
     env,
     mcpServers: isMetaRequest ? undefined : mcpServers,
     // Off where OpenCode compacts first, and for one-shot utility turns.
     autoCompactEnabled:
       isMetaRequest || req.headers.get(DISABLE_AUTO_COMPACT_HEADER) === "1" ? false : undefined,
-    maxTurns: isMetaRequest ? 1 : undefined,
+    outputSchema: answerTool?.parameters as Record<string, unknown> | undefined,
+    // An answer that misses its schema goes back to Claude, which takes more turns.
+    maxTurns: isMetaRequest && !answerTool ? 1 : undefined,
     // Titles and summaries are never resumed; saving them would fill the
     // user's Claude Code history with "create a title" sessions.
     persistSession: isMetaRequest ? false : undefined,
@@ -1844,7 +1856,7 @@ async function startNewTurn(input: {
     // claude.ai connectors would add their tool definitions to every turn
     // and compete with OpenCode's own tools.
     isolateMcp: true,
-    thinking: isMetaRequest ? { type: "disabled" } : undefined,
+    thinking: isMetaRequest && !generateEffort ? { type: "disabled" } : undefined,
     settingSources: isMetaRequest ? [] : undefined,
     skills: isMetaRequest ? [] : undefined,
     // Claude Code's built-in tools are never enabled: every tool runs through
@@ -2075,6 +2087,14 @@ async function startNewTurn(input: {
           modelFallbackHandler?.(sessionHeader, target, selection.effort);
         }
         yield event;
+        const structured = (event as { structured_output?: unknown } | undefined)?.structured_output;
+        if (answerTool && structured !== undefined) {
+          yield {
+            type: "__park__",
+            tools: [{ id: `call_${randomUUID()}`, name: answerTool.name, arguments: JSON.stringify(structured) }],
+          };
+          return;
+        }
       }
     } finally {
       if (!handedOff) {
