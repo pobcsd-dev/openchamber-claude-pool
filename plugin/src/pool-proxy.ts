@@ -3,6 +3,7 @@ import { defaultConfigDir, isDefaultConfigDir, poolDataDir } from "../../shared/
 import { isAvailable, route } from "../../shared/router.ts";
 import { bindConversation, markLimited, readState, touchConversation, updateState, type PoolState } from "../../shared/state.ts";
 import { findBridgeByConversation } from "./bridge-pool.js";
+import { isPoolMode } from "./config-dir.js";
 import { ACCOUNT_HEADER, CONFIG_DIR_HEADER, KIND_HEADER, SESSION_HEADER } from "./constants.js";
 import { log } from "./log.js";
 
@@ -137,11 +138,21 @@ const badAccount = (id: string) =>
   );
 
 export async function handlePoolChat(req: Request, body: any, handle: ChatHandler, dataDir: string = poolDataDir()): Promise<Response> {
-  const tag = req.headers.get(ACCOUNT_HEADER);
-  if (!tag) return handle(req, body);
+  const explicitTag = req.headers.get(ACCOUNT_HEADER);
+  if (!explicitTag) {
+    // OpenCode v2's stateless Generate.text bypasses session hooks, so it arrives with
+    // none of the plugin's headers; route it through the pool when pool mode is active.
+    const hookedOrExplicit =
+      Boolean(req.headers.get(CONFIG_DIR_HEADER)?.trim()) ||
+      Boolean(req.headers.get(KIND_HEADER)?.trim()) ||
+      Boolean(req.headers.get(SESSION_HEADER)?.trim());
+    if (hookedOrExplicit || !isPoolMode()) return handle(req, body);
+  }
 
   const file = readAccounts(dataDir);
   const enabled = enabledAccounts(file);
+  if (!explicitTag && enabled.length === 0) return handle(req, body);
+  const tag = explicitTag || "pool";
 
   if (tag !== "pool") {
     const account = enabled.find((a) => a.id === tag);
