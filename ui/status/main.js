@@ -1,7 +1,7 @@
-// node_modules/@openchamber/sdk/dist/api-version.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/api-version.js
 var OPENCHAMBER_SDK_CHANNEL = "openchamber.sdk";
 var OPENCHAMBER_SDK_API_VERSION = 1;
-// node_modules/@openchamber/sdk/dist/scrollbar-style.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
 :root {
@@ -60,13 +60,13 @@ function installGuestScrollbarActivity(doc) {
   }, { capture: true, passive: true });
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
-// node_modules/@openchamber/sdk/dist/workspace.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/workspace.js
 var GUEST_STORAGE_KEY_MAX = 128;
 var GUEST_STORAGE_VALUE_BYTES = 65536;
-// node_modules/@openchamber/sdk/dist/shells.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/shells.js
 var GUEST_SHELL_ID_MAX = 128;
 var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
-// node_modules/@openchamber/sdk/dist/microphone.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/microphone.js
 var GUEST_MICROPHONE_SAMPLE_RATE_MIN = 8000;
 var GUEST_MICROPHONE_SAMPLE_RATE_MAX = 192000;
 var GUEST_MICROPHONE_OPEN_TIMEOUT_MS = 120000;
@@ -110,7 +110,7 @@ var createSampleQueue = (capacity) => {
     }
   };
 };
-// node_modules/@openchamber/sdk/dist/status-controls.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/status-controls.js
 var GUEST_STATUS_CONTROLS_MAX = 4;
 var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 var GUEST_STATUS_CONTROL_LABEL_MAX = 60;
@@ -152,11 +152,11 @@ var isGuestStatusControls = (controls) => {
   }
   return true;
 };
-// node_modules/@openchamber/sdk/dist/manifest.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/manifest.js
 var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
-// node_modules/@openchamber/sdk/dist/session-events.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/session-events.js
 var GUEST_SESSION_EVENT_TYPES = [
   "turn-finished",
   "turn-failed",
@@ -169,10 +169,10 @@ var GUEST_SESSION_EVENT_TYPES = [
 ];
 var SESSION_EVENTS_IDLE_MS = 10 * 60000;
 var EVENT_TYPES = new Set(GUEST_SESSION_EVENT_TYPES);
-// node_modules/@openchamber/sdk/dist/service-host.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-host.js
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_IDLE_MS = 10 * 60000;
-// node_modules/@openchamber/sdk/dist/file-editor.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/file-editor.js
 var GUEST_FILE_EDITOR_CONTENT_MAX = 20000000;
 var GUEST_FILE_EDITOR_VERSION_MAX = 256;
 var patternExpressions = new Map;
@@ -191,7 +191,7 @@ var sameFileEditorDocument = (left, right) => {
   }
   return true;
 };
-// node_modules/@openchamber/sdk/dist/popover.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/popover.js
 var GUEST_POPOVER_ID = /^[A-Za-z0-9_-]{1,80}$/;
 var GUEST_POPOVER_COORDINATE_MAX = 1e5;
 var GUEST_POPOVER_WIDTH_MIN = 160;
@@ -234,7 +234,7 @@ var isGuestPopoverRequest = (request) => {
   }
 };
 
-// node_modules/@openchamber/sdk/dist/contract.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/contract.js
 var GUEST_BLOCK_ANSWER_MAX = 2000;
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var isStartSessionResult = (value) => Boolean(value && "sessionId" in value);
@@ -453,7 +453,7 @@ var readHostMessage = (data) => {
   return wire;
 };
 
-// node_modules/@openchamber/sdk/dist/host.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/host.js
 var isKeyEvent = (event) => ("key" in event) && ("metaKey" in event) && ("ctrlKey" in event);
 var isSaveShortcut = (event) => (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
 
@@ -1547,7 +1547,7 @@ var connectHost = (options = {}) => {
     }
   };
 };
-// node_modules/@openchamber/sdk/dist/service-providers.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-providers.js
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",
   "browser.snapshot",
@@ -1568,10 +1568,10 @@ var SOURCE_CONTROL_PROVIDER_IDLE_MS = 10 * 60000;
 var NOTIFICATIONS_PROVIDER_IDLE_MS = 10 * 60000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
-// node_modules/@openchamber/sdk/dist/service-surface.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
-// node_modules/@openchamber/sdk/dist/ui/theme.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/theme.js
 var TOKEN_VARS = [
   ["--oc-bg", "background"],
   ["--oc-elevated", "elevated"],
@@ -1660,7 +1660,7 @@ var applyHostReady = (ctx, root) => {
     root.dataset.ocTheme = ctx.theme.mode;
   }
 };
-// node_modules/@openchamber/sdk/dist/ui/style.js
+// ../../.config/openchamber/extensions/claude-pool/node_modules/@openchamber/sdk/dist/ui/style.js
 var OC_ALIAS = {
   "surface-background": "bg",
   "surface-elevated": "elevated",
@@ -2054,6 +2054,9 @@ function windowPercent(st, name, now) {
     return 0;
   return w.usedPercent;
 }
+function shownPercent(used) {
+  return used >= 100 ? 100 : Math.min(99, Math.round(used));
+}
 function accountKind(v, now) {
   const unavailable = v.state?.needsLogin || v.state?.limitedUntil != null && v.state.limitedUntil > now || v.available === false;
   if (unavailable)
@@ -2093,7 +2096,7 @@ function windowLine(label, a, name, now) {
   const w = a.state?.windows[name];
   if (!w)
     return null;
-  const percent = Math.round(windowPercent(a.state, name, now));
+  const percent = shownPercent(windowPercent(a.state, name, now));
   const left = el2("span", "win-label");
   left.append(el2("span", "", label));
   if (w.resetsAt !== null && w.resetsAt > now)

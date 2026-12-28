@@ -1,7 +1,7 @@
 import type { HostReadyContext } from "@openchamber/sdk";
 import { applyHostReady } from "@openchamber/sdk/ui";
 import { api, type Host } from "../shared/api.ts";
-import { accountKind, statusBadge, windowPercent, type AccountView } from "../shared/format.ts";
+import { accountKind, shownPercent, statusBadge, windowPercent, type AccountView } from "../shared/format.ts";
 
 /** The part of the SDK host the section uses. */
 export type StatusHost = Host & {
@@ -41,7 +41,7 @@ const clock = (t: number, withDay: boolean): string => {
 function windowLine(label: string, a: AccountView, name: "five_hour" | "seven_day", now: number): HTMLElement | null {
   const w = a.state?.windows[name];
   if (!w) return null;
-  const percent = Math.round(windowPercent(a.state, name, now));
+  const percent = shownPercent(windowPercent(a.state, name, now));
   const left = el("span", "win-label");
   left.append(el("span", "", label));
   if (w.resetsAt !== null && w.resetsAt > now) left.append(el("span", "win-reset", clock(w.resetsAt, name === "seven_day")));

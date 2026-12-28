@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { accountKind, resetText, statusBadge, windowPercent } from "./format.ts";
+import { accountKind, resetText, shownPercent, statusBadge, windowPercent } from "./format.ts";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const base = { id: "aaaaaa", label: "a", configDir: "/a", order: 0, enabled: true, poolActive: false, canDeleteLogin: false };
@@ -17,6 +17,9 @@ describe("format", () => {
     expect(windowPercent(st, "five_hour", NOW)).toBe(0);
     expect(windowPercent(st, "seven_day", NOW)).toBe(40);
     expect(windowPercent(null, "seven_day", NOW)).toBe(0);
+  });
+  it("shows 100% only when a limit is really used up", () => {
+    expect([0, 45.6, 99.4, 99.6, 100, 104].map(shownPercent)).toEqual([0, 46, 99, 99, 100, 100]);
   });
   it("reset text", () => {
     expect(resetText(null, NOW)).toBe("");
