@@ -58414,17 +58414,11 @@ function poolLimitResponse(retryAt) {
 }
 var badAccount = (id) => Response.json({ error: { message: `Claude Pool account ${id} is not configured or is disabled. Open the Claude Pool panel.`, type: "invalid_request_error" } }, { status: 400 });
 async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
-  const explicitTag = req.headers.get(ACCOUNT_HEADER);
-  if (!explicitTag) {
-    const hookedOrExplicit = Boolean(req.headers.get(CONFIG_DIR_HEADER)?.trim()) || Boolean(req.headers.get(KIND_HEADER)?.trim()) || Boolean(req.headers.get(SESSION_HEADER)?.trim());
-    if (hookedOrExplicit || !isPoolMode())
-      return handle(req, body);
-  }
+  const tag = req.headers.get(ACCOUNT_HEADER);
+  if (!tag)
+    return handle(req, body);
   const file = readAccounts(dataDir);
   const enabled = enabledAccounts(file);
-  if (!explicitTag && enabled.length === 0)
-    return handle(req, body);
-  const tag = explicitTag || "pool";
   if (tag !== "pool") {
     const account = enabled.find((a) => a.id === tag);
     return account ? handle(withAccountDir(req, account.configDir), body) : badAccount(tag);
@@ -61275,7 +61269,12 @@ function buildProviderInfo(baseURL, spec) {
     name: spec.name,
     activation: "enabled",
     package: OPENAI_COMPATIBLE_PACKAGE,
-    settings: { baseURL, provider: spec.id, apiKey: "claude-pool-proxy" }
+    settings: {
+      baseURL,
+      provider: spec.id,
+      apiKey: "claude-pool-proxy",
+      headers: { [ACCOUNT_HEADER]: accountFromProviderId(spec.id) }
+    }
   };
 }
 var MODEL_REFRESH_INTERVAL_MS = 10 * 60000;
