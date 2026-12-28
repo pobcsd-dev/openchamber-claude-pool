@@ -1,5 +1,5 @@
 import { mountBadge, mountBanner, mountButton, mountCheckbox, mountEmpty, mountMenu, mountProgress, mountSwitch, mountTextField } from "@openchamber/sdk/ui";
-import { accountKind, resetText, statusBadge, windowPercent, type AccountView } from "../shared/format.ts";
+import { accountKind, resetText, shownPercent, statusBadge, windowPercent, type AccountView } from "../shared/format.ts";
 import type { Ctx } from "./ctx.ts";
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => {
@@ -196,7 +196,7 @@ function accountCard(ctx: Ctx, a: AccountView, index: number, all: AccountView[]
     const head = el("div", "win-head");
     const left = el("span", "win-label");
     left.append(el("span", "win-name", label), ...(reset ? [el("span", "muted small", reset)] : []));
-    head.append(left, el("span", "pct", `${Math.round(pct)}%`));
+    head.append(left, el("span", "pct", `${shownPercent(pct)}%`));
     cell.append(head);
     mountProgress(cell, { value: pct, ...(pct >= 90 ? { tone: "error" as const } : pct >= 70 ? { tone: "warning" as const } : {}) });
     usage.append(cell);

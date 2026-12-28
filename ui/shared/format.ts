@@ -26,6 +26,11 @@ export function windowPercent(st: AccountState | null, name: WindowName, now: nu
   return w.usedPercent;
 }
 
+/** Rounded for display. 100 means the limit is reached, so anything less shows 99 at most. */
+export function shownPercent(used: number): number {
+  return used >= 100 ? 100 : Math.min(99, Math.round(used));
+}
+
 export function resetText(resetsAt: number | null, now: number): string {
   return resetsAt === null || resetsAt <= now ? "" : `resets in ${duration(resetsAt - now)}`;
 }

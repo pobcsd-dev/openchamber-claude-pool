@@ -2679,6 +2679,9 @@ function windowPercent(st, name, now) {
     return 0;
   return w.usedPercent;
 }
+function shownPercent(used) {
+  return used >= 100 ? 100 : Math.min(99, Math.round(used));
+}
 function resetText(resetsAt, now) {
   return resetsAt === null || resetsAt <= now ? "" : `resets in ${duration(resetsAt - now)}`;
 }
@@ -2931,7 +2934,7 @@ function accountCard(ctx, a, index, all, now) {
     const head = el2("div", "win-head");
     const left = el2("span", "win-label");
     left.append(el2("span", "win-name", label), ...reset ? [el2("span", "muted small", reset)] : []);
-    head.append(left, el2("span", "pct", `${Math.round(pct)}%`));
+    head.append(left, el2("span", "pct", `${shownPercent(pct)}%`));
     cell.append(head);
     mountProgress(cell, { value: pct, ...pct >= 90 ? { tone: "error" } : pct >= 70 ? { tone: "warning" } : {} });
     usage.append(cell);

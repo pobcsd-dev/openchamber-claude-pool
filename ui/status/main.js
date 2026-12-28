@@ -2054,6 +2054,9 @@ function windowPercent(st, name, now) {
     return 0;
   return w.usedPercent;
 }
+function shownPercent(used) {
+  return used >= 100 ? 100 : Math.min(99, Math.round(used));
+}
 function accountKind(v, now) {
   const unavailable = v.state?.needsLogin || v.state?.limitedUntil != null && v.state.limitedUntil > now || v.available === false;
   if (unavailable)
@@ -2093,7 +2096,7 @@ function windowLine(label, a, name, now) {
   const w = a.state?.windows[name];
   if (!w)
     return null;
-  const percent = Math.round(windowPercent(a.state, name, now));
+  const percent = shownPercent(windowPercent(a.state, name, now));
   const left = el2("span", "win-label");
   left.append(el2("span", "", label));
   if (w.resetsAt !== null && w.resetsAt > now)
