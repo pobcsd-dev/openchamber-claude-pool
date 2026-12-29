@@ -29,6 +29,7 @@ const SAFE_TOP_LEVEL_KEYS = [
   "disableWorkflows",
   "skipWorkflowUsageWarning",
   "worktree",
+  "switchModelsOnFlag",
 ] as const;
 
 const AGENTS_MD_PLUGIN_ID = "cc-plugin-agents-md@builtin";
