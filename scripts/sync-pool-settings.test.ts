@@ -55,6 +55,29 @@ describe("sync-pool-settings", () => {
     });
   });
 
+  test("syncs switchModelsOnFlag: false over an account's own value", () => {
+    const root = mkdtempSync(join(tmpdir(), "pool-sync-"));
+    try {
+      const src = join(root, "settings.json");
+      const accounts = join(root, "accounts");
+      const unset = join(accounts, "new111");
+      const on = join(accounts, "old222");
+      mkdirSync(unset, { recursive: true });
+      mkdirSync(on, { recursive: true });
+      writeFileSync(src, JSON.stringify({ switchModelsOnFlag: false }));
+      writeFileSync(join(on, "settings.json"), JSON.stringify({ switchModelsOnFlag: true }));
+
+      syncPoolSettings({ sourcePath: src, accountsDir: accounts });
+
+      for (const dir of [unset, on]) {
+        const written = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+        expect(written.switchModelsOnFlag).toBe(false);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("preserves existing account-local keys and merges deny rules without dropping local ones", () => {
     const root = mkdtempSync(join(tmpdir(), "pool-sync-"));
     try {
