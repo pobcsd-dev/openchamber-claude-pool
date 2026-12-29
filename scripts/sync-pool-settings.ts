@@ -4,7 +4,7 @@
  *
  * Pool accounts run with CLAUDE_CONFIG_DIR pointing at their own folder, so they
  * otherwise ignore ~/.claude/settings.json (autoCompactWindow, permissions.deny,
- * disableWorkflows, subagent caps, temp/cache env vars). Auth files, hooks,
+ * disableWorkflows, switchModelsOnFlag, subagent caps, temp/cache env vars). Auth files, hooks,
  * permissions.allow, enabledPlugins, and remoteControlAtStartup are never copied.
  *
  * Run: bun scripts/sync-pool-settings.ts [--dry-run]
