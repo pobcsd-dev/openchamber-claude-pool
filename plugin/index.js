@@ -56965,18 +56965,28 @@ function codeModeCatalog(messages) {
   if (!heading)
     return "";
   const rest = system.slice(heading.index);
-  const toolsHeading = /^## (?:Available tools|Code Mode tools\b[^\r\n]*)[\t ]*\r?$/m.exec(rest);
-  if (!toolsHeading)
+  const first = /\r?\n(#{1,6} [^\r\n]*)/.exec(rest);
+  if (!first)
     return "";
-  const afterHeading = toolsHeading.index + toolsHeading[0].length;
-  const leadingWhitespace = /^(?:[\t ]*\r?\n)+/.exec(rest.slice(afterHeading));
-  const catalogStart = afterHeading + (leadingWhitespace?.[0].length ?? 0);
-  const catalog = rest.slice(catalogStart);
-  if (!/^- /m.test(catalog.split(/\r?\n/, 1)[0]))
+  const title = first[1].trimEnd();
+  if (!/^## (?:Available tools|Code Mode tools\b.*|Tools|Namespaces)$/.test(title))
     return "";
-  const boundary = /\r?\n[\t ]*\r?\n|\r?\n#{1,6} /.exec(catalog);
-  const end = catalogStart + (boundary ? boundary.index : catalog.length);
+  let end = listingEnd(rest, first.index + first[0].length);
+  if (!end)
+    return "";
+  if (title === "## Tools") {
+    const next = /^(?:[\t ]*\r?\n)+## Namespaces[\t ]*(?=\r?\n)/.exec(rest.slice(end));
+    if (next)
+      end = listingEnd(rest, end + next[0].length) ?? end;
+  }
   return rest.slice(0, end).trim();
+}
+function listingEnd(text, offset) {
+  const body = text.slice(offset).trimStart();
+  if (!/^(?:(?:Other tools |A namespace )[^\r\n]*\r?\n)?- /.test(body))
+    return;
+  const boundary = /\r?\n(?:[\t ]*\r?\n|#{1,6} )/.exec(body);
+  return text.length - body.length + (boundary?.index ?? body.length);
 }
 var SKILLS_INTRO = "Skills provide specialized instructions and workflows for specific tasks.";
 function skillsCatalog(messages) {
