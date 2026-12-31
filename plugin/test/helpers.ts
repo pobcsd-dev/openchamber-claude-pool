@@ -3,13 +3,28 @@
  * signed-in plan, and a proxy driven by a mocked Agent SDK turn.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const tempDirs: string[] = [];
+// An exit hook rather than try/finally: the scripts end through process.exit().
+process.on("exit", () => {
+  for (const dir of tempDirs) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+/** mkdtempSync whose directory is removed when the test process exits, pass or fail. */
+export function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+
 export async function startMockedProxy(label: string) {
   // Env must be set before the proxy modules load.
-  const tmp = mkdtempSync(join(tmpdir(), `opencode-claude-${label}-`));
+  const tmp = makeTempDir(join(tmpdir(), `opencode-claude-${label}-`));
   process.env.XDG_DATA_HOME = tmp;
   // Mocked turns ignore interrupt(); don't wait the real grace for them.
   process.env.OPENCODE_CLAUDE_STOP_GRACE_MS ??= "50";

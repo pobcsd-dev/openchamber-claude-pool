@@ -4,11 +4,11 @@
  * Run: bun plugin/test/rate-limit-reset-type-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-const tmp = mkdtempSync(join(tmpdir(), "rate-limit-type-"));
+const tmp = makeTempDir(join(tmpdir(), "rate-limit-type-"));
 process.env.OPENCODE_CLAUDE_RATE_LIMIT_STORE = join(tmp, "rate-limit.json");
 const { recordRateLimitInfo } = await import("../src/rate-limit.ts");
 

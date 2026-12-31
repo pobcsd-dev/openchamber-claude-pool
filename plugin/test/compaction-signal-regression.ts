@@ -114,8 +114,11 @@ async function main() {
     assert.equal(read("ses_b").uuid, "b4");
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
       chmodSync(dir, 0o500);
-      await turn("ses_b", [boundary("b5")]);
-      chmodSync(dir, 0o700);
+      try {
+        await turn("ses_b", [boundary("b5")]);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
       assert.equal(read("ses_b").uuid, "b4", "read-only directory: the old file stays");
     }
 

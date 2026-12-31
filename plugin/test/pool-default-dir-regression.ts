@@ -7,13 +7,12 @@
  * Run: bun plugin/test/pool-default-dir-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
-const serverDir = mkdtempSync(join(tmpdir(), "pool-server-dir-"));
-const accountDir = mkdtempSync(join(tmpdir(), "pool-account-dir-"));
+const serverDir = makeTempDir(join(tmpdir(), "pool-server-dir-"));
+const accountDir = makeTempDir(join(tmpdir(), "pool-account-dir-"));
 process.env.CLAUDE_CONFIG_DIR = serverDir;
 
 const { claudeConfigDir, setPoolMode, isPoolMode } = await import("../src/config-dir.ts");

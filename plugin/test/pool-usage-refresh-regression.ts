@@ -5,15 +5,14 @@
  * Run: bun plugin/test/pool-usage-refresh-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
-const home = mkdtempSync(join(tmpdir(), "pool-usage-refresh-"));
+const home = makeTempDir(join(tmpdir(), "pool-usage-refresh-"));
 process.env.CLAUDE_POOL_HOME = home;
-const A_DIR = mkdtempSync(join(tmpdir(), "pool-ur-a-"));
-const B_DIR = mkdtempSync(join(tmpdir(), "pool-ur-b-"));
+const A_DIR = makeTempDir(join(tmpdir(), "pool-ur-a-"));
+const B_DIR = makeTempDir(join(tmpdir(), "pool-ur-b-"));
 
 const { updateAccounts } = await import("../../shared/accounts.ts");
 const { readState, updateState, recordWindow, bindConversation } = await import("../../shared/state.ts");

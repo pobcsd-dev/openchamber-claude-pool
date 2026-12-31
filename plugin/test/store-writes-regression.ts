@@ -6,13 +6,13 @@
  * Run: bun test/store-writes-regression.ts
  */
 import assert from "node:assert/strict";
-import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 async function main() {
-  const tmp = mkdtempSync(join(tmpdir(), "opencode-claude-store-"));
+  const tmp = makeTempDir(join(tmpdir(), "opencode-claude-store-"));
   process.env.XDG_DATA_HOME = tmp;
   const store = await import("../src/session-store.ts");
   const path = join(tmp, "opencode-claude", "sessions.json");

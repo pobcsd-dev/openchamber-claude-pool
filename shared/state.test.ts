@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,7 +7,15 @@ import {
   setNeedsLogin, fractionToPercent, clampPercent, updateState, windowNameFromRateLimitType,
 } from "./state.ts";
 
-const dir = () => mkdtempSync(join(tmpdir(), "pool-state-"));
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+});
+const dir = () => {
+  const d = mkdtempSync(join(tmpdir(), "pool-state-"));
+  tempDirs.push(d);
+  return d;
+};
 
 describe("state", () => {
   it("missing and corrupt files read as empty", () => {

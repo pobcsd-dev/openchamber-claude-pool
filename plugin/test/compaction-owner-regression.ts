@@ -10,11 +10,11 @@
  *
  * Run: bun test/compaction-owner-regression.ts
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Model } from "@opencode/schema/model";
-import { assert, bashTool, callTool, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, bashTool, callTool, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const CAP = 470_588;
 const BIG = "claude-opus-5-6";
@@ -22,7 +22,7 @@ const SMALL = "claude-haiku-4-5";
 
 async function main() {
   const keepAlive = setInterval(() => {}, 1000);
-  const home = mkdtempSync(join(tmpdir(), "opencode-claude-owner-"));
+  const home = makeTempDir(join(tmpdir(), "opencode-claude-owner-"));
   const project = join(home, "work", "project");
   const moved = join(home, "work", "moved");
   const config = join(home, "config", "opencode");

@@ -12,11 +12,11 @@
  *
  * Run: bun test/compaction-resume-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StartClaudeQueryParams } from "../src/query.ts";
-import { assert, bashTool, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, bashTool, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const user = (content: string) => ({ role: "user", content });
 const assistant = (content: string) => ({ role: "assistant", content });
@@ -38,7 +38,7 @@ async function promptText(prompt: StartClaudeQueryParams["prompt"]): Promise<str
 }
 
 async function main() {
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-compact-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-compact-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   const projectDir = join(claudeConfig, "projects", "proj");
   mkdirSync(projectDir, { recursive: true });

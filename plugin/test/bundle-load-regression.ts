@@ -3,16 +3,17 @@
  * (as OpenCode loads an extension's plugin) and registers providers.
  * Run: bun plugin/test/bundle-load-regression.ts
  */
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
+import { makeTempDir } from "./helpers.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "claude-pool-bundle-"));
+const dir = makeTempDir(join(tmpdir(), "claude-pool-bundle-"));
 cpSync(join(import.meta.dir, "..", "index.js"), join(dir, "index.js"));
 cpSync(join(import.meta.dir, "..", "package.json"), join(dir, "package.json"));
-process.env.CLAUDE_POOL_HOME = mkdtempSync(join(tmpdir(), "claude-pool-home-"));
+process.env.CLAUDE_POOL_HOME = makeTempDir(join(tmpdir(), "claude-pool-home-"));
 
 const mod = await import(pathToFileURL(join(dir, "index.js")).href);
 const plugin = mod.default;

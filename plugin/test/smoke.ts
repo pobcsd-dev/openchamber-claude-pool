@@ -4,16 +4,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { makeTempDir } from "./helpers.ts";
 
 async function main() {
   // Keep the user's real plugin data (session bindings, debug log) untouched.
-  const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  process.env.XDG_DATA_HOME = mkdtempSync(`${tmpdir()}/opencode-claude-smoke-`);
+  process.env.XDG_DATA_HOME = makeTempDir(`${tmpdir()}/opencode-claude-smoke-`);
   // Mocked turns ignore interrupt(); don't wait the real grace for them.
   process.env.OPENCODE_CLAUDE_STOP_GRACE_MS = "50";
   // Fake Claude transcripts go to a temp config dir, never ~/.claude.
-  process.env.CLAUDE_CONFIG_DIR = mkdtempSync(`${tmpdir()}/opencode-claude-smoke-cfg-`);
+  process.env.CLAUDE_CONFIG_DIR = makeTempDir(`${tmpdir()}/opencode-claude-smoke-cfg-`);
   const { buildClaudeCodeChildEnv } = await import("../src/auth-env.ts");
   const {
     interpretClaudeAuthStatus,
@@ -408,14 +408,14 @@ async function main() {
 
   // CLI resolution finds install locations a clean server PATH misses.
   {
-    const { mkdtempSync, writeFileSync, chmodSync, mkdirSync } = await import(
+    const { writeFileSync, chmodSync, mkdirSync } = await import(
       "node:fs"
     );
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { resolveClaudeCli } = await import("../src/executable-path.ts");
 
-    const home = mkdtempSync(join(tmpdir(), "oc-claude-home-"));
+    const home = makeTempDir(join(tmpdir(), "oc-claude-home-"));
     const binDir = join(home, ".local", "bin");
     mkdirSync(binDir, { recursive: true });
     const fake = join(binDir, "claude");

@@ -4,14 +4,15 @@
  * Run: bun plugin/test/pool-migrate-regression.ts
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), "pool-mig-xdg-"));
+process.env.XDG_DATA_HOME = makeTempDir(join(tmpdir(), "pool-mig-xdg-"));
 const { migrateTranscript } = await import("../src/migrate.ts");
-const from = mkdtempSync(join(tmpdir(), "pool-from-"));
-const to = mkdtempSync(join(tmpdir(), "pool-to-"));
+const from = makeTempDir(join(tmpdir(), "pool-from-"));
+const to = makeTempDir(join(tmpdir(), "pool-to-"));
 const SID = "11111111-2222-3333-4444-555555555555";
 
 mkdirSync(join(from, "projects", "-src-app"), { recursive: true });

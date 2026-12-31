@@ -1,5 +1,5 @@
-import { describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,7 +7,15 @@ import {
   newAccountId, readAccounts, readWithRetry, updateAccounts,
 } from "./accounts.ts";
 
-const dir = () => mkdtempSync(join(tmpdir(), "pool-acc-"));
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+});
+const dir = () => {
+  const d = mkdtempSync(join(tmpdir(), "pool-acc-"));
+  tempDirs.push(d);
+  return d;
+};
 
 describe("accounts", () => {
   it("missing file reads as empty with the legacy threshold field at 100", () => {

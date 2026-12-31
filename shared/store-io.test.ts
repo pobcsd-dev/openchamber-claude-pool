@@ -1,10 +1,18 @@
-import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readJsonFile, withLock, writeJsonAtomic } from "./store-io.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "pool-io-"));
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+});
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "pool-io-"));
+  tempDirs.push(d);
+  return d;
+};
 
 describe("store-io", () => {
   it("round-trips JSON atomically and creates folders", () => {

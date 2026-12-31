@@ -11,10 +11,11 @@
  *
  * Run: bun test/interrupted-leaf-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  makeTempDir,
   assert,
   bashTool,
   callTool,
@@ -28,7 +29,7 @@ const SESSION = "sess-interrupted";
 
 async function main() {
   const keepAlive = setInterval(() => {}, 1000);
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-leaf-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-leaf-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   const projectDir = join(claudeConfig, "projects", "proj");
   mkdirSync(projectDir, { recursive: true });
