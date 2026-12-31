@@ -10,7 +10,9 @@ import { join } from "node:path";
 const tempDirs: string[] = [];
 // An exit hook rather than try/finally: the scripts end through process.exit().
 process.on("exit", () => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
 });
 
 /** mkdtempSync whose directory is removed when the test process exits, pass or fail. */
