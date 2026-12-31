@@ -4,14 +4,15 @@
  * Run: bun plugin/test/pool-watch-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
 const { watchAccounts, rememberSessionProvider, providerForSession } = await import("../src/pool.ts");
 
 // A data dir that is an existing file: mkdir/watch fail, no throw, callable stop.
-const root = mkdtempSync(join(tmpdir(), "pool-watch-"));
+const root = makeTempDir(join(tmpdir(), "pool-watch-"));
 const filePath = join(root, "not-a-dir");
 writeFileSync(filePath, "x");
 const stopBroken = watchAccounts(() => assert.fail("must not fire"), join(filePath, "sub"));
@@ -20,7 +21,7 @@ stopBroken();
 stopBroken();
 
 // Real dir: debounced single onChange after a rewrite, none after stop().
-const dir = mkdtempSync(join(tmpdir(), "pool-watch-dir-"));
+const dir = makeTempDir(join(tmpdir(), "pool-watch-dir-"));
 let fired = 0;
 const stop = watchAccounts(() => { fired++; }, dir);
 writeFileSync(join(dir, "accounts.json"), "1");

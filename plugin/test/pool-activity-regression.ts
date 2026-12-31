@@ -5,11 +5,11 @@
  * Run: bun plugin/test/pool-activity-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "pool-activity-"));
+const dir = makeTempDir(join(tmpdir(), "pool-activity-"));
 const { bindConversation, readState, updateState } = await import("../../shared/state.ts");
 const { trackActivity } = await import("../src/pool-proxy.ts");
 

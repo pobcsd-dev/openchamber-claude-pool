@@ -4,13 +4,13 @@
  * Run: bun plugin/test/pool-providers-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-const home = mkdtempSync(join(tmpdir(), "pool-prov-"));
+const home = makeTempDir(join(tmpdir(), "pool-prov-"));
 process.env.CLAUDE_POOL_HOME = home;
-process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), "pool-xdg-"));
+process.env.XDG_DATA_HOME = makeTempDir(join(tmpdir(), "pool-xdg-"));
 
 const { poolProviderSpecs, accountFromProviderId, accountProviderId } = await import("../src/pool.ts");
 const { updateAccounts, readAccounts } = await import("../../shared/accounts.ts");

@@ -6,16 +6,16 @@
  * Run: bun plugin/test/pool-failover-regression.ts
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
-const home = mkdtempSync(join(tmpdir(), "pool-failover-"));
+const home = makeTempDir(join(tmpdir(), "pool-failover-"));
 process.env.CLAUDE_POOL_HOME = home;
 const A_DIR = join(homedir(), ".claude");
-const B_DIR = mkdtempSync(join(tmpdir(), "pool-b-"));
-const C_DIR = mkdtempSync(join(tmpdir(), "pool-c-"));
+const B_DIR = makeTempDir(join(tmpdir(), "pool-b-"));
+const C_DIR = makeTempDir(join(tmpdir(), "pool-c-"));
 
 const { updateAccounts } = await import("../../shared/accounts.ts");
 const { readState, updateState, recordWindow, markLimited, bindConversation } = await import("../../shared/state.ts");
@@ -196,7 +196,7 @@ try {
   // 11. retryAt covers the accounts that were just tried
   const { setNeedsLogin } = await import("../../shared/state.ts");
   const fresh = (ids: string[]) => {
-    const dir = mkdtempSync(join(tmpdir(), "pool-fresh-"));
+    const dir = makeTempDir(join(tmpdir(), "pool-fresh-"));
     const dirs: Record<string, string> = {};
     updateAccounts((f) => {
       ids.forEach((id, i) => {

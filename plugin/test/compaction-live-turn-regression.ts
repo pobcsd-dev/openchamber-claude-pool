@@ -13,11 +13,11 @@
  *
  * Run: bun test/compaction-live-turn-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StartClaudeQueryParams } from "../src/query.ts";
-import { assert, bashTool, callTool, interruptibleTurn, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, bashTool, callTool, interruptibleTurn, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const SESSION = "live-sess";
 const SUMMARY_PROMPT = "Create a detailed summary for continuing this coding session.";
@@ -32,7 +32,7 @@ async function promptText(prompt: StartClaudeQueryParams["prompt"]): Promise<str
 }
 
 async function main() {
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-live-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-live-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   const projectDir = join(claudeConfig, "projects", "proj");
   mkdirSync(projectDir, { recursive: true });

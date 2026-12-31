@@ -13,18 +13,18 @@
  *
  * Run: bun test/cwd-resume-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const SESSION = "sess-moved";
 
 async function main() {
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-cwd-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-cwd-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
-  const oldCwd = mkdtempSync(join(tmpdir(), "opencode-claude-cwd-old-"));
-  const newCwd = mkdtempSync(join(tmpdir(), "opencode-claude-cwd-新目录-"));
+  const oldCwd = makeTempDir(join(tmpdir(), "opencode-claude-cwd-old-"));
+  const newCwd = makeTempDir(join(tmpdir(), "opencode-claude-cwd-新目录-"));
   const oldSlug = oldCwd.replace(/[^a-zA-Z0-9]/g, "-");
   mkdirSync(join(claudeConfig, "projects", oldSlug), { recursive: true });
   writeFileSync(join(claudeConfig, "projects", oldSlug, `${SESSION}.jsonl`), '{"uuid":"leaf-1"}\n');

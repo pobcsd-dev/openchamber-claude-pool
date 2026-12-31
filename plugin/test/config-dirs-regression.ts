@@ -7,17 +7,17 @@
  *
  * Run: bun test/config-dirs-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const SESSION = "sess-work";
 
 async function main() {
-  const defaultConfig = mkdtempSync(join(tmpdir(), "opencode-claude-cfg-default-"));
-  const workConfig = mkdtempSync(join(tmpdir(), "opencode-claude-cfg-work-"));
-  const cwd = mkdtempSync(join(tmpdir(), "opencode-claude-cfg-project-"));
+  const defaultConfig = makeTempDir(join(tmpdir(), "opencode-claude-cfg-default-"));
+  const workConfig = makeTempDir(join(tmpdir(), "opencode-claude-cfg-work-"));
+  const cwd = makeTempDir(join(tmpdir(), "opencode-claude-cfg-project-"));
   process.env.CLAUDE_CONFIG_DIR = defaultConfig;
   // The session exists only under the work account's config directory.
   mkdirSync(join(workConfig, "projects", "p"), { recursive: true });

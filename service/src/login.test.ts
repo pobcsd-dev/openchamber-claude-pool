@@ -1,11 +1,21 @@
-import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { afterAll, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAccounts, updateAccounts } from "../../shared/accounts.ts";
 import { readState, setNeedsLogin, updateState } from "../../shared/state.ts";
 import { labelTaken } from "./accounts-api.ts";
 import { loginRoutes, type LoginRelay } from "./login.ts";
+
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+});
+const tempDir = () => {
+  const d = mkdtempSync(join(tmpdir(), "pool-login-"));
+  tempDirs.push(d);
+  return d;
+};
 
 function fakeRelay(result: "ok" | "bad") {
   const envs: Array<Record<string, string | undefined>> = [];
@@ -21,7 +31,7 @@ const call = (routes: any, key: string, body?: unknown) =>
 
 describe("login", () => {
   it("new account: creates the dir, relays the URL, adds the account on success", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     const { relay, envs } = fakeRelay("ok");
     const routes = loginRoutes({ dataDir, relay, authStatus: async () => ({ loggedIn: true, email: "me@x.test", plan: "max" }) });
     const started = (await call(routes, "POST /api/login/start", { label: "Second" })).body;
@@ -35,7 +45,7 @@ describe("login", () => {
   });
 
   it("failed code keeps nothing", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     const { relay, envs } = fakeRelay("bad");
     const routes = loginRoutes({ dataDir, relay, authStatus: async () => ({ loggedIn: false, email: null, plan: null }) });
     await call(routes, "POST /api/login/start", { label: "X" });
@@ -46,7 +56,7 @@ describe("login", () => {
   });
 
   it("duplicate email is reported", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     updateAccounts((f) => f.accounts.push({ id: "aaaaaa", label: "a", configDir: "/a", order: 0, enabled: true, email: "me@x.test" }), dataDir);
     const { relay } = fakeRelay("ok");
     const routes = loginRoutes({ dataDir, relay, authStatus: async () => ({ loggedIn: true, email: "me@x.test", plan: "pro" }) });
@@ -55,7 +65,7 @@ describe("login", () => {
   });
 
   it("sign in again reuses the account dir and clears needsLogin", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     updateAccounts((f) => f.accounts.push({ id: "bbbbbb", label: "b", configDir: join(dataDir, "accounts", "bbbbbb"), order: 0, enabled: true }), dataDir);
     updateState((s) => setNeedsLogin(s, "bbbbbb", true), dataDir);
     const { relay, envs } = fakeRelay("ok");
@@ -69,7 +79,7 @@ describe("login", () => {
 });
 
 function harness(opts: { result?: "ok" | "bad"; startFails?: boolean; persist?: Parameters<typeof loginRoutes>[0] extends infer D ? (D extends { persist?: infer P } ? P : never) : never; auth?: { loggedIn: boolean; email: string | null; plan: string | null } } = {}) {
-  const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+  const dataDir = tempDir();
   const log = { envs: [] as Array<Record<string, string | undefined>>, cancels: 0, logouts: [] as string[], rms: [] as string[], order: [] as string[] };
   const relay: LoginRelay = {
     start: async (env) => {
@@ -220,7 +230,7 @@ describe("login discarding a pending new account", () => {
   });
 
   it("a logout or rm that throws does not break the discard", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     const { relay } = fakeRelay("bad");
     const routes = loginRoutes({
       dataDir, relay, authStatus: async () => ({ loggedIn: false, email: null, plan: null }),
@@ -252,7 +262,7 @@ describe("login discarding a pending new account", () => {
   });
 
   it("a cancel during verification wins: the late result is not applied", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     let release!: () => void;
     const gate = new Promise<void>((res) => { release = res; });
     const rms: string[] = [];
@@ -369,7 +379,7 @@ describe("login fix round 1", () => {
   });
 
   it("a code sent before the URL exists is 409", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     let release!: () => void;
     const gate = new Promise<void>((res) => { release = res; });
     const relay: LoginRelay = { start: async () => { await gate; return { state: "awaiting-code", url: "u" }; }, submit: async () => ({ ok: true }), cancel: () => {} };
@@ -381,7 +391,7 @@ describe("login fix round 1", () => {
   });
 
   it("start replacing a login that is verifying drops the late result and discards its dir exactly once", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "pool-login-"));
+    const dataDir = tempDir();
     let release!: () => void;
     const gate = new Promise<void>((res) => { release = res; });
     let submits = 0;

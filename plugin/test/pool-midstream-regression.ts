@@ -6,15 +6,14 @@
  * Run: bun plugin/test/pool-midstream-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
-const home = mkdtempSync(join(tmpdir(), "pool-midstream-"));
+const home = makeTempDir(join(tmpdir(), "pool-midstream-"));
 process.env.CLAUDE_POOL_HOME = home;
-const B_DIR = mkdtempSync(join(tmpdir(), "pool-mid-b-"));
-const C_DIR = mkdtempSync(join(tmpdir(), "pool-mid-c-"));
+const B_DIR = makeTempDir(join(tmpdir(), "pool-mid-b-"));
+const C_DIR = makeTempDir(join(tmpdir(), "pool-mid-c-"));
 
 const { updateAccounts } = await import("../../shared/accounts.ts");
 const { readState, updateState, recordWindow } = await import("../../shared/state.ts");

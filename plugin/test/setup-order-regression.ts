@@ -10,13 +10,13 @@
  *
  * Run: bun test/setup-order-regression.ts
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert } from "./helpers.ts";
+import { assert, makeTempDir } from "./helpers.ts";
 
 async function main() {
-  const tmp = mkdtempSync(join(tmpdir(), "opencode-claude-setup-order-"));
+  const tmp = makeTempDir(join(tmpdir(), "opencode-claude-setup-order-"));
   const bin = join(tmp, "bin");
   mkdirSync(bin);
   const calls = join(tmp, "calls.log");

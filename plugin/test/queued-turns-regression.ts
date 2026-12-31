@@ -7,12 +7,12 @@
  *
  * Run: bun test/queued-turns-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { latestUserPrompt, priorMessagesOf } from "../src/prompt.ts";
 import type { StartClaudeQueryParams } from "../src/query.ts";
-import { assert, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const SESSION_ID = "sess-queued";
 
@@ -31,7 +31,7 @@ async function promptText(prompt: StartClaudeQueryParams["prompt"]): Promise<str
 
 async function main() {
   // Resume requires the Claude transcript on disk.
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-queued-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-queued-cfg-"));
   mkdirSync(join(claudeConfig, "projects", "proj"), { recursive: true });
   writeFileSync(join(claudeConfig, "projects", "proj", `${SESSION_ID}.jsonl`), "");
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;

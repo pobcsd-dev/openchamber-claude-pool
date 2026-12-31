@@ -4,11 +4,12 @@
  * as OpenCode rendered them.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-const root = mkdtempSync(join(tmpdir(), "oc-claude-instr-"));
+const root = makeTempDir(join(tmpdir(), "oc-claude-instr-"));
 process.env.CLAUDE_CONFIG_DIR = join(root, "claude-config");
 mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 const { mcpInstructions, openCodeInstructionFiles } = await import("../src/opencode-context.ts");

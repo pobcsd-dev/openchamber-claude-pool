@@ -9,11 +9,11 @@
  *
  * Run: bun test/legacy-boundaries-regression.ts
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userHistoryFingerprints } from "../src/prompt.ts";
-import { assert, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const user = (content: string) => ({ role: "user", content });
 const assistant = (content: string) => ({ role: "assistant", content });
@@ -22,7 +22,7 @@ const chain = (uuids: string[]) =>
   uuids.map((uuid, i) => JSON.stringify({ type: "assistant", uuid, parentUuid: i ? uuids[i - 1] : null })).join("\n") + "\n";
 
 async function main() {
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-legacy-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-legacy-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   const projectDir = join(claudeConfig, "projects", "proj");
   mkdirSync(projectDir, { recursive: true });

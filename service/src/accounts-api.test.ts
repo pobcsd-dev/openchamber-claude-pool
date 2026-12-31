@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAccounts, updateAccounts } from "../../shared/accounts.ts";
@@ -8,8 +8,18 @@ import { accountRoutes } from "./accounts-api.ts";
 import { envForDir, readAuthStatus } from "./auth-status.ts";
 import { findImportCandidates } from "./import.ts";
 
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+});
+const makeHome = () => {
+  const d = mkdtempSync(join(tmpdir(), "pool-api-home-"));
+  tempDirs.push(d);
+  return d;
+};
+
 const setup = (extra: Parameters<typeof accountRoutes>[0] = {}) => {
-  const home = mkdtempSync(join(tmpdir(), "pool-api-home-"));
+  const home = makeHome();
   const dataDir = join(home, ".claude-pool");
   const logouts: string[] = [];
   const routes = accountRoutes({
@@ -271,7 +281,7 @@ describe("account api", () => {
 
   it("never puts a credential in any response", async () => {
     const SECRET = "sk-ant-oat01-SENTINEL-DO-NOT-LEAK";
-    const home = mkdtempSync(join(tmpdir(), "pool-api-home-"));
+    const home = makeHome();
     for (const n of [".claude", ".claude-b"]) {
       mkdirSync(join(home, n));
       writeFileSync(join(home, n, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: SECRET, refreshToken: SECRET } }));

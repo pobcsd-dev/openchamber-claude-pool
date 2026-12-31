@@ -4,11 +4,11 @@
  * Run: bun plugin/test/pool-state-bridge-regression.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "./helpers.ts";
 
-const home = mkdtempSync(join(tmpdir(), "pool-bridge-"));
+const home = makeTempDir(join(tmpdir(), "pool-bridge-"));
 process.env.CLAUDE_POOL_HOME = home;
 process.env.OPENCODE_CLAUDE_RATE_LIMIT_STORE = join(home, "rl.json");
 const { updateAccounts } = await import("../../shared/accounts.ts");

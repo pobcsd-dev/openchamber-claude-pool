@@ -11,13 +11,13 @@
  *
  * Run: bun test/revert-edit-regression.ts
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userHistoryFingerprints } from "../src/prompt.ts";
 import { matchTurnHistory } from "../src/session-store.ts";
 import type { StartClaudeQueryParams } from "../src/query.ts";
-import { assert, bashTool, callTool, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
+import { assert, bashTool, callTool, makeTempDir, mockHandle, startMockedProxy, textDelta } from "./helpers.ts";
 
 const SESSION = "sess-revert";
 
@@ -70,7 +70,7 @@ async function main() {
     assert.deepEqual(matchTurnHistory(turns, ["hx", "h2x"]), { kind: "diverged" });
   }
 
-  const claudeConfig = mkdtempSync(join(tmpdir(), "opencode-claude-revert-cfg-"));
+  const claudeConfig = makeTempDir(join(tmpdir(), "opencode-claude-revert-cfg-"));
   process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   const projectDir = join(claudeConfig, "projects", "proj");
   mkdirSync(projectDir, { recursive: true });
