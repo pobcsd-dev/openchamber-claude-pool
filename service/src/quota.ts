@@ -69,7 +69,8 @@ export function buildQuotaAnswer(input: {
     const base = `${a.label}${suffix}`;
     let name = base;
     for (let n = 0; name in models; n++) name = `${base} #${a.id.slice(0, 4)}${n ? `-${n}` : ""}`;
-    models[name] = { windows };
+    // OpenChamber's usage rows show only a group's first window.
+    models[name] = { windows: Object.fromEntries(Object.entries(windows).sort(([, x], [, y]) => (y.usedPercent ?? 0) - (x.usedPercent ?? 0))) };
   }
   const hasData = Object.values(models).some((m) => Object.keys(m.windows).length > 0);
   if (!hasData) {
