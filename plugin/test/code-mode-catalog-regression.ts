@@ -90,6 +90,34 @@ const catalog221 = [
 ].join("\n");
 assert.equal(extract(`${catalog221}\n\n${trailingSections.join("\n\n")}`), catalog221);
 
+// OpenCode 2.6.7 renders standalone tools and namespaces independently.
+// Both can start with guidance, and either section can be absent.
+const header = "# Code Mode\n\nCall these through `execute`.\n\n- search(query: string)";
+const unlisted = [
+  "Other tools (look up the signature with `search(...)` before calling):",
+  "- tools.approve_alert // Approve an alert.",
+].join("\n");
+const tools = ["## Tools", "", "- tools.read({", "  id: string,", "}): Promise<string>", unlisted].join("\n");
+const namespaces = [
+  "## Namespaces",
+  "",
+  "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
+  "- demo",
+  "- opencode // Manage OpenCode. (more: search)",
+  "  - tools.opencode.session.move({",
+  "    id: string,",
+  "  }): Promise<string>",
+].join("\n");
+for (const listing of [`${tools}\n\n${namespaces}`, namespaces, tools, `## Tools\n\n${unlisted}`]) {
+  const current = `${header}\n\n${listing}`;
+  assert.equal(extract(current), current);
+  assert.equal(extract(`${current}\n\n${trailingSections.join("\n\n")}`), current);
+  const crlf = current.replaceAll("\n", "\r\n");
+  assert.equal(extract(`${crlf}\r\n## Other instructions\r\n- private`), crlf);
+}
+assert.equal(extract(`${header}\n\n${tools}\n\n${environment}\n\n${namespaces}`), `${header}\n\n${tools}`);
+assert.equal(extract(`${header}\n\n${tools}\n\n## Namespaces\n\nNot a list`), `${header}\n\n${tools}`);
+
 // Markdown headings, CRLF, and whitespace-only separators.
 for (const heading of ["# Other instructions", "## Other instructions"]) {
   assert.equal(extract(`${catalog}\n${heading}\nExample`), catalog);
@@ -111,6 +139,9 @@ for (const system of [
   "Mention # Code Mode inline",
   "# Code Mode\n\nNo catalog heading",
   "# Code Mode\n\n## Available tools\n\nNot a namespace listing",
+  `${header}\n\n## Namespaces\n\nNot a list`,
+  `${header}\n\n## Tools\n\nNot a list\n\n- unrelated`,
+  `${header}\n\n# Unrelated\n\n${tools}`,
 ]) {
   assert.equal(extract(system), "");
 }

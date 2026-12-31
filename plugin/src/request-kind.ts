@@ -93,21 +93,31 @@ export function codeModeCatalog(messages: MessageLike[]): string {
   const heading = /^# Code Mode[\t ]*\r?$/m.exec(system);
   if (!heading) return "";
   const rest = system.slice(heading.index);
-  // "## Code Mode tools (call only inside `execute`)" from OpenCode 2.2.1.
-  const toolsHeading = /^## (?:Available tools|Code Mode tools\b[^\r\n]*)[\t ]*\r?$/m.exec(rest);
-  if (!toolsHeading) return "";
+  // Only the first heading after the preamble belongs to Code Mode. A later
+  // project instruction can have its own unrelated "## Tools" heading.
+  const first = /\r?\n(#{1,6} [^\r\n]*)/.exec(rest);
+  if (!first) return "";
+  const title = first[1].trimEnd();
+  if (!/^## (?:Available tools|Code Mode tools\b.*|Tools|Namespaces)$/.test(title)) return "";
 
-  // OpenCode renders namespace/tool listings as one block, separated from
-  // subsequent instructions by a blank line. A level-one heading alone is
-  // not a boundary: date, environment, and skills need not have headings.
-  const afterHeading = toolsHeading.index + toolsHeading[0].length;
-  const leadingWhitespace = /^(?:[\t ]*\r?\n)+/.exec(rest.slice(afterHeading));
-  const catalogStart = afterHeading + (leadingWhitespace?.[0].length ?? 0);
-  const catalog = rest.slice(catalogStart);
-  if (!/^- /m.test(catalog.split(/\r?\n/, 1)[0])) return "";
-  const boundary = /\r?\n[\t ]*\r?\n|\r?\n#{1,6} /.exec(catalog);
-  const end = catalogStart + (boundary ? boundary.index : catalog.length);
+  let end = listingEnd(rest, first.index + first[0].length);
+  if (!end) return "";
+  // Current OpenCode renders two optional blocks. Only an immediately
+  // adjacent namespace listing can continue the standalone tools block.
+  if (title === "## Tools") {
+    const next = /^(?:[\t ]*\r?\n)+## Namespaces[\t ]*(?=\r?\n)/.exec(rest.slice(end));
+    if (next) end = listingEnd(rest, end + next[0].length) ?? end;
+  }
   return rest.slice(0, end).trim();
+}
+
+function listingEnd(text: string, offset: number): number | undefined {
+  const body = text.slice(offset).trimStart();
+  // Unpinned tools and namespaces can begin with one line of search guidance.
+  if (!/^(?:(?:Other tools |A namespace )[^\r\n]*\r?\n)?- /.test(body)) return;
+  // Date, environment, and skill instructions need not have a heading.
+  const boundary = /\r?\n(?:[\t ]*\r?\n|#{1,6} )/.exec(body);
+  return text.length - body.length + (boundary?.index ?? body.length);
 }
 
 const SKILLS_INTRO = "Skills provide specialized instructions and workflows for specific tasks.";

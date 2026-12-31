@@ -79,6 +79,19 @@ describe("quota answer", () => {
     expect(quotaProviderSchemasV1.usage.safeParse(data).success).toBe(true);
   });
 
+  it("each account group lists its most used window first, the top-level windows keep their order", () => {
+    const s = emptyState();
+    recordWindow(s, "aaaaaa", "five_hour", { usedPercent: 0, resetsAt: RESET, updatedAt: NOW });
+    recordWindow(s, "aaaaaa", "seven_day", { usedPercent: 54, resetsAt: RESET, updatedAt: NOW });
+    recordWindow(s, "bbbbbb", "five_hour", { usedPercent: 80, resetsAt: RESET, updatedAt: NOW });
+    recordWindow(s, "bbbbbb", "seven_day", { usedPercent: 40, resetsAt: RESET, updatedAt: NOW });
+    const data = buildQuotaAnswer({ accounts: [A, B], state: s, now: NOW, reads: {} });
+    expect(Object.keys(data.usage?.models?.work.windows ?? {})).toEqual(["7d", "5h"]);
+    expect(Object.keys(data.usage?.models?.home.windows ?? {})).toEqual(["5h", "7d"]);
+    expect(data.usage?.windows["5h"]).toMatchObject({ valueLabel: "work" });
+    expect(Object.keys(data.usage?.windows ?? {})).toEqual(["5h", "7d"]);
+  });
+
   it("when nothing is routable the top group is the first account with data", () => {
     const s = emptyState();
     recordWindow(s, "bbbbbb", "five_hour", { usedPercent: 99, resetsAt: RESET, updatedAt: NOW });
