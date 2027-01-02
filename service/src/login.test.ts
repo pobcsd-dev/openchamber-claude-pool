@@ -289,11 +289,15 @@ describe("login fix round 1", () => {
   it("existing account: a rejected code fails even when authStatus says logged in; needsLogin stays", async () => {
     const { dataDir, log, routes } = harness({ result: "bad", auth: signedIn });
     addAccount(dataDir, "bbbbbb", "b");
-    updateState((s) => setNeedsLogin(s, "bbbbbb", true), dataDir);
+    updateState((s) => {
+      setNeedsLogin(s, "bbbbbb", true);
+      s.accounts.bbbbbb.retryOnExpiry = true;
+    }, dataDir);
     await call(routes, "POST /api/login/start", { accountId: "bbbbbb" });
     log.cancels = 0;
     expect((await call(routes, "POST /api/login/code", { code: "garbage" })).body).toEqual({ state: "failed", message: "Invalid code" });
     expect(readState(dataDir).accounts.bbbbbb.needsLogin).toBe(true);
+    expect(readState(dataDir).accounts.bbbbbb.retryOnExpiry).toBeUndefined();
     expect(log.cancels).toBe(1);
     expect(log.logouts).toHaveLength(0);
     expect(log.rms).toHaveLength(0);

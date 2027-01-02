@@ -139,6 +139,9 @@ export function loginRoutes(deps: {
         pending = null;
         view = { state: "failed", message: (!submitted.ok && submitted.message) || "Claude Code did not accept the code." };
         await discard(p);
+        if (!p.created) saveState((s) => {
+          if (s.accounts[p.id]?.retryOnExpiry) setNeedsLogin(s, p.id, true);
+        }, dataDir);
         return { status: 200, body: view };
       }
 

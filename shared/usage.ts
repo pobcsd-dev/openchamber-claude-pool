@@ -12,7 +12,7 @@ const MAX_COOLDOWN_MS = 60 * 60_000;
 type Win = { usedPercent: number; resetsAt: number | null };
 export type UsageRead =
   | { ok: true; windows: Partial<Record<"five_hour" | "seven_day", Win>>; plan: string | null }
-  | { ok: false; error: string; needsLogin?: boolean; plan: string | null; cooldownUntil?: number };
+  | { ok: false; error: string; needsLogin?: boolean; retryOnExpiry?: boolean; plan: string | null; cooldownUntil?: number };
 
 export type UsageDeps = {
   fetch?: typeof fetch;
@@ -91,7 +91,7 @@ export async function readAccountUsage(account: Account, deps: UsageDeps = {}): 
     cooldownUntil.set(account.id, until);
     return { ...coolingDown(account, plan), cooldownUntil: until };
   }
-  if (res.status === 401) return { ok: false, needsLogin: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
+  if (res.status === 401) return { ok: false, needsLogin: true, retryOnExpiry: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
   if (res.status === 403) return { ok: false, plan, error: `${account.label}: this login cannot read usage (a setup-token login cannot).` };
   if (!res.ok) return { ok: false, plan, error: `${account.label}: API error ${res.status}` };
   try {
@@ -125,8 +125,16 @@ export async function refreshUsage(accounts: Account[], dataDir: string = poolDa
       if (r.ok) {
         setNeedsLogin(s, a.id, false);
         for (const [name, w] of Object.entries(r.windows)) recordWindow(s, a.id, name as "five_hour" | "seven_day", { ...w!, updatedAt: now });
-      } else if (r.needsLogin !== undefined) {
-        setNeedsLogin(s, a.id, r.needsLogin);
+      } else if (r.needsLogin && r.retryOnExpiry) {
+        const st = accountState(s, a.id);
+        if (!st.needsLogin) {
+          st.needsLogin = true;
+          st.retryOnExpiry = true;
+        }
+      } else if (r.needsLogin) {
+        setNeedsLogin(s, a.id, true);
+      } else if (r.needsLogin === false && s.accounts[a.id]?.retryOnExpiry) {
+        setNeedsLogin(s, a.id, false);
       } else if (r.cooldownUntil !== undefined) {
         accountState(s, a.id).usageCooldownUntil = r.cooldownUntil;
       }

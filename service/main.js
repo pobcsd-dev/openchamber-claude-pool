@@ -6449,6 +6449,7 @@ var accountSchema2 = looseObject({
   windows: object({ five_hour: windowSchema.optional(), seven_day: windowSchema.optional() }),
   limitedUntil: number2().nullable(),
   needsLogin: boolean2(),
+  retryOnExpiry: boolean2().optional(),
   usageCooldownUntil: number2().optional()
 });
 var stateSchema = looseObject({
@@ -6489,7 +6490,9 @@ function recordWindow(s, id, name, w) {
     a.windows[name] = { ...w, usedPercent: clampPercent(w.usedPercent) };
 }
 function setNeedsLogin(s, id, value) {
-  accountState(s, id).needsLogin = value;
+  const account = accountState(s, id);
+  account.needsLogin = value;
+  delete account.retryOnExpiry;
 }
 function activeConversations(s, now) {
   const out = {};
@@ -7189,6 +7192,11 @@ function loginRoutes(deps = {}) {
         pending = null;
         view = { state: "failed", message: !submitted.ok && submitted.message || "Claude Code did not accept the code." };
         await discard(p);
+        if (!p.created)
+          saveState((s) => {
+            if (s.accounts[p.id]?.retryOnExpiry)
+              setNeedsLogin(s, p.id, true);
+          }, dataDir);
         return { status: 200, body: view };
       }
       let duplicateOf = null;
@@ -7585,7 +7593,7 @@ async function readAccountUsage(account, deps = {}) {
     return { ...coolingDown(account, plan), cooldownUntil: until };
   }
   if (res.status === 401)
-    return { ok: false, needsLogin: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
+    return { ok: false, needsLogin: true, retryOnExpiry: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
   if (res.status === 403)
     return { ok: false, plan, error: `${account.label}: this login cannot read usage (a setup-token login cannot).` };
   if (!res.ok)
@@ -7616,8 +7624,16 @@ async function refreshUsage(accounts, dataDir = poolDataDir(), deps = {}) {
         setNeedsLogin(s, a.id, false);
         for (const [name, w] of Object.entries(r.windows))
           recordWindow(s, a.id, name, { ...w, updatedAt: now });
-      } else if (r.needsLogin !== undefined) {
-        setNeedsLogin(s, a.id, r.needsLogin);
+      } else if (r.needsLogin && r.retryOnExpiry) {
+        const st = accountState(s, a.id);
+        if (!st.needsLogin) {
+          st.needsLogin = true;
+          st.retryOnExpiry = true;
+        }
+      } else if (r.needsLogin) {
+        setNeedsLogin(s, a.id, true);
+      } else if (r.needsLogin === false && s.accounts[a.id]?.retryOnExpiry) {
+        setNeedsLogin(s, a.id, false);
       } else if (r.cooldownUntil !== undefined) {
         accountState(s, a.id).usageCooldownUntil = r.cooldownUntil;
       }

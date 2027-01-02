@@ -58164,6 +58164,7 @@ var accountSchema2 = looseObject({
   windows: object({ five_hour: windowSchema.optional(), seven_day: windowSchema.optional() }),
   limitedUntil: number2().nullable(),
   needsLogin: boolean2(),
+  retryOnExpiry: boolean2().optional(),
   usageCooldownUntil: number2().optional()
 });
 var stateSchema = looseObject({
@@ -58208,7 +58209,9 @@ function markLimited(s, id, until) {
   a.limitedUntil = Math.max(a.limitedUntil ?? 0, until);
 }
 function setNeedsLogin(s, id, value) {
-  accountState(s, id).needsLogin = value;
+  const account = accountState(s, id);
+  account.needsLogin = value;
+  delete account.retryOnExpiry;
 }
 function bindConversation(s, key, id, now) {
   s.conversations[key] = { accountId: id, at: now, activeAt: now };
@@ -58438,6 +58441,12 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
   }
   if (enabled.length === 0)
     return badAccount("pool");
+  const runTurn = async (account) => {
+    const res = await handle(withAccountDir(req, account.configDir), body);
+    if (res.status === 401)
+      updateState((s) => setNeedsLogin(s, account.id, true), dataDir);
+    return res;
+  };
   const sessionKey = req.headers.get(SESSION_HEADER) ?? undefined;
   const kind = req.headers.get(KIND_HEADER);
   const primary = !kind || kind === "primary";
@@ -58452,7 +58461,7 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
   let boundAccount = bound ? file.accounts.find((a) => a.id === bound) : undefined;
   const previous = bound ? enabled.find((a) => a.id === bound) : undefined;
   if (!primary && previous && isAvailable(previous, initial.accounts[previous.id], Date.now())) {
-    const res = await handle(withAccountDir(req, previous.configDir), body);
+    const res = await runTurn(previous);
     const limit = await limitFromResponse(res);
     if (!limit)
       return res;
@@ -58489,7 +58498,7 @@ async function handlePoolChat(req, body, handle, dataDir = poolDataDir()) {
         touch(dataDir, sessionKey, now);
       }
     }
-    const res = await handle(withAccountDir(req, account.configDir), body);
+    const res = await runTurn(account);
     const limit = await limitFromResponse(res);
     if (!limit)
       return primary ? trackActivity(res, dataDir, sessionKey) : res;
@@ -58688,7 +58697,7 @@ async function readAccountUsage(account, deps = {}) {
     return { ...coolingDown(account, plan), cooldownUntil: until };
   }
   if (res.status === 401)
-    return { ok: false, needsLogin: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
+    return { ok: false, needsLogin: true, retryOnExpiry: true, plan, error: `${account.label}: session expired. Sign in again in the Claude Pool panel.` };
   if (res.status === 403)
     return { ok: false, plan, error: `${account.label}: this login cannot read usage (a setup-token login cannot).` };
   if (!res.ok)
@@ -58719,8 +58728,16 @@ async function refreshUsage(accounts, dataDir = poolDataDir(), deps = {}) {
         setNeedsLogin(s, a.id, false);
         for (const [name, w] of Object.entries(r.windows))
           recordWindow(s, a.id, name, { ...w, updatedAt: now });
-      } else if (r.needsLogin !== undefined) {
-        setNeedsLogin(s, a.id, r.needsLogin);
+      } else if (r.needsLogin && r.retryOnExpiry) {
+        const st = accountState(s, a.id);
+        if (!st.needsLogin) {
+          st.needsLogin = true;
+          st.retryOnExpiry = true;
+        }
+      } else if (r.needsLogin) {
+        setNeedsLogin(s, a.id, true);
+      } else if (r.needsLogin === false && s.accounts[a.id]?.retryOnExpiry) {
+        setNeedsLogin(s, a.id, false);
       } else if (r.cooldownUntil !== undefined) {
         accountState(s, a.id).usageCooldownUntil = r.cooldownUntil;
       }

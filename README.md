@@ -61,7 +61,7 @@ The Work Status section "Claude Pool" has one row per enabled account with its 5
 - Requests go through a local OpenCode plugin (a fork of opencode-claude, in `plugin/`) that calls the Claude Agent SDK, which runs your `claude` CLI. The plugin watches `accounts.json` and updates the providers when it changes.
 - Usage is read from Anthropic's OAuth usage endpoint for each account, and from rate-limit events during turns.
 - The extension reads the OAuth login that Claude Code stored; it never writes or refreshes tokens and never logs them.
-- If a usage check rejected a login, a later pool refresh clears the warning once the access token expires and a refresh token is present. This lets Claude Code try to renew the login on the next turn. It does not mark cached usage as fresh.
+- If only a usage check rejected a login, a later pool refresh clears the warning once the access token expires and a refresh token is present. This lets Claude Code try to renew the login on the next turn without marking cached usage as fresh. If Claude rejects that turn or a sign-in attempt, expiry alone won't clear the warning again.
 - Nothing runs permanently. The extension's service is started by OpenChamber on demand and stopped by it after idle, and nothing polls in the background.
 
 ## Use at your own risk

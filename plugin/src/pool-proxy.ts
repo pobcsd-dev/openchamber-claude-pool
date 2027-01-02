@@ -1,7 +1,7 @@
 import { enabledAccounts, readAccounts, type Account } from "../../shared/accounts.ts";
 import { defaultConfigDir, isDefaultConfigDir, poolDataDir } from "../../shared/paths.ts";
 import { isAvailable, route } from "../../shared/router.ts";
-import { bindConversation, markLimited, readState, touchConversation, updateState, type PoolState } from "../../shared/state.ts";
+import { bindConversation, markLimited, readState, setNeedsLogin, touchConversation, updateState, type PoolState } from "../../shared/state.ts";
 import { findBridgeByConversation } from "./bridge-pool.js";
 import { ACCOUNT_HEADER, CONFIG_DIR_HEADER, KIND_HEADER, SESSION_HEADER } from "./constants.js";
 import { log } from "./log.js";
@@ -149,6 +149,12 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
   }
   if (enabled.length === 0) return badAccount("pool");
 
+  const runTurn = async (account: Account) => {
+    const res = await handle(withAccountDir(req, account.configDir), body);
+    if (res.status === 401) updateState((s) => setNeedsLogin(s, account.id, true), dataDir);
+    return res;
+  };
+
   const sessionKey = req.headers.get(SESSION_HEADER) ?? undefined;
   const kind = req.headers.get(KIND_HEADER);
   const primary = !kind || kind === "primary";
@@ -169,7 +175,7 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
 
   // Titles, summaries and the like share the chat's session id but must not move it.
   if (!primary && previous && isAvailable(previous, initial.accounts[previous.id], Date.now())) {
-    const res = await handle(withAccountDir(req, previous.configDir), body);
+    const res = await runTurn(previous);
     const limit = await limitFromResponse(res);
     if (!limit) return res;
     updateState((s) => markLimited(s, previous.id, limit.until), dataDir);
@@ -208,7 +214,7 @@ export async function handlePoolChat(req: Request, body: any, handle: ChatHandle
       }
     }
 
-    const res = await handle(withAccountDir(req, account.configDir), body);
+    const res = await runTurn(account);
     const limit = await limitFromResponse(res);
     if (!limit) return primary ? trackActivity(res, dataDir, sessionKey) : res;
 
