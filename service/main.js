@@ -6356,6 +6356,7 @@ function parseCredentialBlob(raw) {
       return null;
     return {
       accessToken: oauth.accessToken,
+      hasRefreshToken: typeof oauth.refreshToken === "string" && oauth.refreshToken.length > 0,
       expiresAt: typeof oauth.expiresAt === "number" ? oauth.expiresAt : null,
       subscriptionType: typeof oauth.subscriptionType === "string" ? oauth.subscriptionType : null
     };
@@ -7566,7 +7567,7 @@ async function readAccountUsage(account, deps = {}) {
     return { ok: false, needsLogin: true, plan: null, error: `No Claude login found (or the Keychain denied access) for ${account.label}. Sign in again in the Claude Pool panel.` };
   const plan = cred.subscriptionType;
   if (cred.expiresAt !== null && cred.expiresAt > 0 && cred.expiresAt <= now) {
-    return { ok: false, plan, error: `${account.label}: the token expired; Claude Code renews it on this account's next turn.` };
+    return { ok: false, plan, needsLogin: cred.hasRefreshToken ? false : undefined, error: `${account.label}: the token expired; Claude Code renews it on this account's next turn.` };
   }
   if ((cooldownUntil.get(account.id) ?? 0) > now)
     return coolingDown(account, plan);
@@ -7615,8 +7616,8 @@ async function refreshUsage(accounts, dataDir = poolDataDir(), deps = {}) {
         setNeedsLogin(s, a.id, false);
         for (const [name, w] of Object.entries(r.windows))
           recordWindow(s, a.id, name, { ...w, updatedAt: now });
-      } else if (r.needsLogin) {
-        setNeedsLogin(s, a.id, true);
+      } else if (r.needsLogin !== undefined) {
+        setNeedsLogin(s, a.id, r.needsLogin);
       } else if (r.cooldownUntil !== undefined) {
         accountState(s, a.id).usageCooldownUntil = r.cooldownUntil;
       }

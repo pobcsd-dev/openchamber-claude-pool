@@ -6,7 +6,7 @@ const blob = JSON.stringify({ claudeAiOauth: { accessToken: "tok", refreshToken:
 
 describe("creds", () => {
   it("parses only claudeAiOauth", () => {
-    expect(parseCredentialBlob(blob)).toEqual({ accessToken: "tok", expiresAt: 123, subscriptionType: "pro" });
+    expect(parseCredentialBlob(blob)).toEqual({ accessToken: "tok", expiresAt: 123, subscriptionType: "pro", hasRefreshToken: true });
     expect(parseCredentialBlob("{}")).toBeNull();
     expect(parseCredentialBlob("not json")).toBeNull();
   });

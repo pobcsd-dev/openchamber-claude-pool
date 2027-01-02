@@ -74,7 +74,8 @@ export async function readAccountUsage(account: Account, deps: UsageDeps = {}): 
   if (!cred) return { ok: false, needsLogin: true, plan: null, error: `No Claude login found (or the Keychain denied access) for ${account.label}. Sign in again in the Claude Pool panel.` };
   const plan = cred.subscriptionType;
   if (cred.expiresAt !== null && cred.expiresAt > 0 && cred.expiresAt <= now) {
-    return { ok: false, plan, error: `${account.label}: the token expired; Claude Code renews it on this account's next turn.` };
+    // A previous 401 can block the very turn Claude Code needs to renew this login.
+    return { ok: false, plan, needsLogin: cred.hasRefreshToken ? false : undefined, error: `${account.label}: the token expired; Claude Code renews it on this account's next turn.` };
   }
   if ((cooldownUntil.get(account.id) ?? 0) > now) return coolingDown(account, plan);
   let res: Response;
@@ -124,8 +125,8 @@ export async function refreshUsage(accounts: Account[], dataDir: string = poolDa
       if (r.ok) {
         setNeedsLogin(s, a.id, false);
         for (const [name, w] of Object.entries(r.windows)) recordWindow(s, a.id, name as "five_hour" | "seven_day", { ...w!, updatedAt: now });
-      } else if (r.needsLogin) {
-        setNeedsLogin(s, a.id, true);
+      } else if (r.needsLogin !== undefined) {
+        setNeedsLogin(s, a.id, r.needsLogin);
       } else if (r.cooldownUntil !== undefined) {
         accountState(s, a.id).usageCooldownUntil = r.cooldownUntil;
       }
