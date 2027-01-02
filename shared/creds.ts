@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { keychainService, normalizeDir } from "./paths.ts";
 
-export type ClaudeCredential = { accessToken: string; expiresAt: number | null; subscriptionType: string | null };
+export type ClaudeCredential = { accessToken: string; expiresAt: number | null; subscriptionType: string | null; hasRefreshToken?: boolean };
 export type ExecFn = (file: string, args: string[]) => Promise<string>;
 
 const defaultExec: ExecFn = (file, args) =>
@@ -20,6 +20,7 @@ export function parseCredentialBlob(raw: string): ClaudeCredential | null {
     if (!oauth || typeof oauth.accessToken !== "string" || !oauth.accessToken) return null;
     return {
       accessToken: oauth.accessToken,
+      hasRefreshToken: typeof oauth.refreshToken === "string" && oauth.refreshToken.length > 0,
       expiresAt: typeof oauth.expiresAt === "number" ? oauth.expiresAt : null,
       subscriptionType: typeof oauth.subscriptionType === "string" ? oauth.subscriptionType : null,
     };

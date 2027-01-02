@@ -11,6 +11,8 @@ const accountSchema = z.looseObject({
   windows: z.object({ five_hour: windowSchema.optional(), seven_day: windowSchema.optional() }),
   limitedUntil: z.number().nullable(),
   needsLogin: z.boolean(),
+  /** Only a usage rejection can be retried on expiry, never a rejected Claude turn. */
+  retryOnExpiry: z.boolean().optional(),
   /** Anthropic rate-limited usage reads for this account until then; shared by the service and the plugin. */
   usageCooldownUntil: z.number().optional(),
 });
@@ -65,7 +67,9 @@ export function markLimited(s: PoolState, id: string, until: number): void {
 }
 
 export function setNeedsLogin(s: PoolState, id: string, value: boolean): void {
-  accountState(s, id).needsLogin = value;
+  const account = accountState(s, id);
+  account.needsLogin = value;
+  delete account.retryOnExpiry;
 }
 
 export function bindConversation(s: PoolState, key: string, id: string, now: number): void {

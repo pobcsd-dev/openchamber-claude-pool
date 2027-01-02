@@ -216,6 +216,13 @@ try {
   const near = (res: Response, seconds: number, slack = 5) =>
     Math.abs(Number(res.headers.get("retry-after")) - seconds) <= slack;
 
+  {
+    const { dir } = fresh(["a1a1a1"]);
+    const reply = await handlePoolChat(mk("expired"), {}, async () => new Response("", { status: 401 }), dir);
+    assert.equal(reply.status, 401);
+    assert.equal(readState(dir).accounts.a1a1a1.needsLogin, true);
+  }
+
   for (const kind of ["compaction", "title"]) {
     for (const scenario of ["available", "full", "429"]) {
       const { dir, dirs } = fresh(["a1a1a1", "b2b2b2"]);

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quotaProviderSchemasV1 } from "@openchamber/sdk/schemas";
 import { updateAccounts } from "../../shared/accounts.ts";
-import { readState } from "../../shared/state.ts";
+import { parseCredentialBlob } from "../../shared/creds.ts";
+import { readState, setNeedsLogin, updateState } from "../../shared/state.ts";
 import { quotaRoute } from "./quota-route.ts";
 import { refreshAllUsage, resetUsageCooldownsForTests } from "./usage.ts";
 
@@ -31,6 +32,26 @@ const fetchBy = (modes: { a: Mode; b: Mode }) => (async (_u: any, init: any) => 
 }) as any;
 
 describe("refreshAllUsage", () => {
+  it("after a 401, only an expired renewable login can return to rotation without a usage response", async () => {
+    const read = async (d: string) => parseCredentialBlob(JSON.stringify({
+      claudeAiOauth: { ...await readCredential(d), expiresAt: 2000, refreshToken: d === join(dir, "a") ? "renew" : undefined },
+    }));
+    const fetch = fetchBy({ a: "401", b: "401" });
+    await refreshAllUsage(dir, { readCredential: read, fetch, now: () => 1000 });
+    expect(readState(dir).accounts.aaaaaa.needsLogin).toBe(true);
+    const expired = { readCredential: read, fetch: (async () => { throw new Error("unexpected fetch"); }) as any, now: () => 2000 };
+    const results = await refreshAllUsage(dir, expired);
+    expect(results.aaaaaa.ok).toBe(false);
+    expect(results.aaaaaa).toMatchObject({ error: expect.stringContaining("token expired") });
+    const { accounts } = readState(dir);
+    expect(accounts.aaaaaa.needsLogin).toBe(false);
+    expect(accounts.bbbbbb.needsLogin).toBe(true);
+    // A failed turn is stronger evidence than a failed usage probe.
+    updateState((s) => setNeedsLogin(s, "aaaaaa", true), dir);
+    await refreshAllUsage(dir, expired);
+    expect(readState(dir).accounts.aaaaaa.needsLogin).toBe(true);
+  });
+
   it("one failing account does not affect the other; a later success clears needsLogin", async () => {
     await refreshAllUsage(dir, { readCredential, fetch: fetchBy({ a: "ok", b: "401" }) });
     let s = readState(dir);
